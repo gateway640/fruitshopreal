@@ -11,8 +11,13 @@ interface QrScannerModalProps {
 
 export function QrScannerModal({ title, onScan, onClose }: QrScannerModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const onScanRef = useRef(onScan);
   const [manual, setManual] = useState("");
   const [cameraMsg, setCameraMsg] = useState("Point camera at QR code...");
+
+  useEffect(() => {
+    onScanRef.current = onScan;
+  }, [onScan]);
 
   useEffect(() => {
     let active = true;
@@ -21,7 +26,7 @@ export function QrScannerModal({ title, onScan, onClose }: QrScannerModalProps) 
 
     async function start() {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraMsg("Camera not available — paste or type the QR code below.");
+        setCameraMsg("Camera not available — paste the QR link or token below.");
         return;
       }
       try {
@@ -35,9 +40,15 @@ export function QrScannerModal({ title, onScan, onClose }: QrScannerModalProps) 
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
 
-        const BD = (window as unknown as { BarcodeDetector?: new (opts: { formats: string[] }) => { detect: (el: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector;
+        const BD = (
+          window as unknown as {
+            BarcodeDetector?: new (opts: { formats: string[] }) => {
+              detect: (el: HTMLVideoElement) => Promise<Array<{ rawValue: string }>>;
+            };
+          }
+        ).BarcodeDetector;
         if (!BD) {
-          setCameraMsg("Live QR auto-detect requires Chrome on Android. Use manual input below.");
+          setCameraMsg("Live QR auto-detect requires Chrome on Android. Paste the link or token below.");
           return;
         }
         const detector = new BD({ formats: ["qr_code"] });
@@ -47,27 +58,27 @@ export function QrScannerModal({ title, onScan, onClose }: QrScannerModalProps) 
             const codes = await detector.detect(videoRef.current);
             if (codes[0]?.rawValue) {
               active = false;
-              onScan(codes[0].rawValue.trim());
+              onScanRef.current(codes[0].rawValue.trim());
               return;
             }
           } catch {
-            // ignore frame detect errors
+            // ignore transient frame errors
           }
           rafId = requestAnimationFrame(tick);
         };
         rafId = requestAnimationFrame(tick);
       } catch {
-        setCameraMsg("Camera permission denied — enter code manually below.");
+        setCameraMsg("Camera permission denied — paste or type the code below.");
       }
     }
 
-    start();
+    void start();
     return () => {
       active = false;
       cancelAnimationFrame(rafId);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [onScan]);
+  }, []);
 
   return (
     <div
@@ -104,13 +115,14 @@ export function QrScannerModal({ title, onScan, onClose }: QrScannerModalProps) 
           className="mt-3 flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (manual.trim()) onScan(manual.trim());
+            if (manual.trim()) onScanRef.current(manual.trim());
           }}
         >
           <input
+            autoFocus
             value={manual}
             onChange={(e) => setManual(e.target.value)}
-            placeholder="Paste card_... or cpn_... token"
+            placeholder="Paste QR URL, cpn_... or card_..."
             className="h-12 flex-1 rounded-[10px] border border-pos-border bg-pos-bg px-3 text-xs text-pos-ink"
           />
           <button

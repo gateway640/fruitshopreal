@@ -1,35 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
-import { Check, Copy, MessageCircle, Share2 } from "lucide-react";
-
-interface ReferralRow {
-  id: string;
-  friend_name: string;
-  channel: "scan" | "share";
-  status: "joined" | "converted" | "revoked";
-}
+import { Check, Copy, MessageCircle, RefreshCw, Share2 } from "lucide-react";
+import { useCustomerMe } from "@/lib/hooks/useCustomerMe";
 
 export default function CustomerReferPage() {
-  const [auth, setAuth] = useState<boolean | null>(null);
-  const [refCode, setRefCode] = useState("");
-  const [shopName, setShopName] = useState("FreshSip Juice Bar");
-  const [referrals, setReferrals] = useState<ReferralRow[]>([]);
+  const { data, loading, refreshing, refresh } = useCustomerMe();
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    fetch("/api/customer/me", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((json) => {
-        setAuth(Boolean(json.authenticated));
-        setShopName(json.shop?.shop_name ?? "FreshSip Juice Bar");
-        setRefCode(json.customer?.referral_code ?? "");
-        setReferrals(json.referrals ?? []);
-      })
-      .catch(() => setAuth(false));
-  }, []);
+  const auth = data?.authenticated ?? false;
+  const shopName = data?.shop.shop_name ?? "FreshSip Juice Bar";
+  const refCode = data?.customer?.referral_code ?? "";
+  const referrals = data?.referrals ?? [];
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const scanUrl = `${origin}/join?ref=${encodeURIComponent(refCode)}&src=scan`;
@@ -50,14 +34,29 @@ export default function CustomerReferPage() {
 
   return (
     <main className="flex flex-col gap-4 pb-4">
-      <header>
-        <h1 className="font-display text-3xl font-extrabold text-berry-ink">Refer a Friend</h1>
-        <p className="text-xs font-bold text-grape">
-          Your reward unlocks after your friend&apos;s first paid bill.
-        </p>
+      <header className="flex items-start justify-between gap-2">
+        <div>
+          <h1 className="font-display text-3xl font-extrabold text-berry-ink">Refer a Friend</h1>
+          <p className="text-xs font-bold text-grape">
+            Your reward unlocks after your friend&apos;s first paid bill.
+          </p>
+        </div>
+        {auth && (
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            disabled={refreshing}
+            aria-label="Refresh referrals"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-grape shadow-sm ring-1 ring-berry-ink/10 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-5 w-5 ${refreshing ? "animate-spin" : ""}`} />
+          </button>
+        )}
       </header>
 
-      {auth === false ? (
+      {loading ? (
+        <div className="customer-card h-64 animate-pulse bg-cream-soft/70" />
+      ) : !auth ? (
         <section className="customer-card p-6 text-center">
           <Share2 className="mx-auto h-10 w-10 text-grape" />
           <p className="mt-2 font-display text-xl font-bold text-berry-ink">Sign in to share your QR</p>
@@ -129,9 +128,7 @@ export default function CustomerReferPage() {
             )}
           </section>
         </>
-      ) : (
-        <div className="customer-card h-64 animate-pulse bg-cream-soft/70" />
-      )}
+      ) : null}
     </main>
   );
 }

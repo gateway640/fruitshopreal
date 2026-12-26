@@ -7,6 +7,7 @@ import {
   hasSupabaseAdminEnv,
   hashPinScrypt,
 } from "@/lib/auth/customer-session";
+import { claimCookieCouponsForCustomer } from "@/lib/auth/saved-coupons-cookie";
 import { buildRewardExpiryIso } from "@/lib/domain/loyalty";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -158,5 +159,6 @@ export async function POST(req: Request) {
   });
 
   await createCustomerSessionCookie(customerId, req.headers.get("user-agent"));
+  await claimCookieCouponsForCustomer(customerId);
   return NextResponse.json({ ok: true, customerId, welcomeReward }, { status: 201 });
 }

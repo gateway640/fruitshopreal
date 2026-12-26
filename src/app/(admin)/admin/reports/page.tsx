@@ -18,7 +18,7 @@ import { JuiceVisual } from "@/components/shared/JuiceVisual";
 import { formatInr } from "@/lib/domain/money";
 import { getIstDateString, getIstHour } from "@/lib/domain/numbering";
 import { getPosLocalDb } from "@/lib/offline/db";
-import type { BillLineRecord, BillRecord, StockMovementRecord } from "@/lib/types/domain";
+import type { BillLineRecord, BillRecord, PaymentRecord, StockMovementRecord } from "@/lib/types/domain";
 
 function formatHour(hr: number) {
   if (hr === 0) return "12 AM";
@@ -32,18 +32,23 @@ export default function AdminReportsPage() {
   const [range, setRange] = useState<"today" | "week" | "month" | "all">("today");
   const [bills, setBills] = useState<BillRecord[]>([]);
   const [lines, setLines] = useState<BillLineRecord[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [movements, setMovements] = useState<StockMovementRecord[]>([]);
+  const [loadedAtMs, setLoadedAtMs] = useState(0);
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
-    const [b, l, m] = await Promise.all([
+    const [b, l, p, m] = await Promise.all([
       db.bills.toArray(),
       db.bill_lines.toArray(),
+      db.payments.toArray(),
       db.stock_movements.toArray(),
     ]);
     setBills(b);
     setLines(l);
+    setPayments(p);
     setMovements(m);
+    setLoadedAtMs(Date.now());
   }, []);
 
   useEffect(() => {
@@ -55,11 +60,12 @@ export default function AdminReportsPage() {
   }, [ready, dataRevision, load]);
 
   const metrics = useMemo(() => {
-    const today = getIstDateString();
-    const nowMs = Date.now();
+    const nowMs = loadedAtMs;
+    const today = nowMs > 0 ? getIstDateString(new Date(nowMs)) : getIstDateString();
 
     const inRange = (dateStr: string, mode: "current" | "previous" = "current") => {
       if (range === "all") return mode === "current";
+      if (nowMs === 0) return false;
       const ms = new Date(`${dateStr}T00:00:00Z`).getTime();
       const dayMs = 86400000;
 
@@ -88,6 +94,12 @@ export default function AdminReportsPage() {
     const totalCgst = currentBills.reduce((s, b) => s + b.cgst_paise, 0);
     const totalSgst = currentBills.reduce((s, b) => s + b.sgst_paise, 0);
     const totalDiscounts = currentBills.reduce((s, b) => s + b.discount_paise, 0);
+    const cashSales = payments
+      .filter((p) => currentBillIds.has(p.bill_id) && p.direction === "in" && p.method === "cash")
+      .reduce((s, p) => s + p.amount_paise, 0);
+    const upiSales = payments
+      .filter((p) => currentBillIds.has(p.bill_id) && p.direction === "in" && p.method === "upi")
+      .reduce((s, p) => s + p.amount_paise, 0);
 
     const itemStats = new Map<string, { qty: number; rev: number; cogs: number }>();
     let totalCogs = 0;
@@ -131,6 +143,8 @@ export default function AdminReportsPage() {
       growthPct,
       grossProfit,
       totalDiscounts,
+      cashSales,
+      upiSales,
       avgBill,
       totalJuicesSold,
       bestItems: sortedItems,
@@ -138,7 +152,7 @@ export default function AdminReportsPage() {
       recentDays,
       paidBills: currentBills,
     };
-  }, [bills, lines, movements, range]);
+  }, [bills, lines, payments, movements, range, loadedAtMs]);
 
   function exportCsv() {
     const rows = [
@@ -252,7 +266,7 @@ export default function AdminReportsPage() {
             {metrics.billCount}
           </p>
           <p className="mt-1.5 text-xs font-bold text-amber-800 tabular-nums">
-            Avg Bill: <strong>{formatInr(metrics.avgBill)}</strong>
+            Cash {formatInr(metrics.cashSales)} · UPI {formatInr(metrics.upiSales)}
           </p>
         </div>
 

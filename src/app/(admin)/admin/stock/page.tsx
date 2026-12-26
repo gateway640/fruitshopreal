@@ -8,11 +8,11 @@ import { getIstDateString } from "@/lib/domain/numbering";
 import { formatStockQty, toBaseUnitQty } from "@/lib/domain/stock";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
-import { recordDailyCorrectionAtomic, recordPurchaseAtomic } from "@/lib/offline/repository";
+import { enqueueEntitySync, recordDailyCorrectionAtomic, recordPurchaseAtomic } from "@/lib/offline/repository";
 import type { StockItemRecord, StockMovementRecord } from "@/lib/types/domain";
 
 export default function AdminStockPage() {
-  const { ready, dataRevision, bumpRevision, refreshSyncStatus } = usePos();
+  const { ready, dataRevision, bumpRevision, refreshSyncStatus, triggerSync } = usePos();
   const [items, setItems] = useState<StockItemRecord[]>([]);
   const [movements, setMovements] = useState<StockMovementRecord[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -72,6 +72,7 @@ export default function AdminStockPage() {
     setNotice(`Added +${buyQty} ${buyItem.display_unit} of ${buyItem.name}!`);
     setBuyItem(null);
     await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 
@@ -91,6 +92,7 @@ export default function AdminStockPage() {
     setUseItem(null);
     setUseReason("");
     await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 
@@ -98,7 +100,7 @@ export default function AdminStockPage() {
     e.preventDefault();
     if (!newName.trim()) return;
     const baseUnit = newUnit === "kg" ? "g" : newUnit === "l" ? "ml" : "piece";
-    await getPosLocalDb().stock_items.put({
+    const newItem: StockItemRecord = {
       id: generateUuidV7(),
       name: newName.trim(),
       base_unit: baseUnit,
@@ -107,10 +109,15 @@ export default function AdminStockPage() {
       low_stock_qty: toBaseUnitQty(Number(newLow || 0), newUnit),
       avg_cost_paise_per_unit: 0,
       is_active: true,
-    });
+      updated_at: new Date().toISOString(),
+    };
+    await getPosLocalDb().stock_items.put(newItem);
+    await enqueueEntitySync("stock_item", "upsert", newItem as unknown as Record<string, unknown>);
     setNotice(`Added ${newName.trim()} to Stock!`);
     setNewName("");
     setShowAdd(false);
+    await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 

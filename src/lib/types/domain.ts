@@ -218,8 +218,32 @@ export interface CouponRecord {
   expires_at: string;
   used_at: string | null;
   used_bill_id: string | null;
+  claimed_by_customer_id?: string | null;
+  claimed_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface CustomerMilestoneDto {
+  slot: number;
+  title: string;
+  label: string;
+  discount_type: DiscountType;
+  discount_value: number;
+}
+
+export interface SavedCouponDto {
+  id?: string;
+  token: string;
+  label: string;
+  discount_type: "percent" | "flat";
+  discount_value: number;
+  min_bill_paise: number;
+  max_discount_paise: number | null;
+  status: "unused" | "used" | "expired" | "disabled";
+  expires_at: string;
+  used_at: string | null;
+  saved_at?: string;
 }
 
 export interface BillRecord {

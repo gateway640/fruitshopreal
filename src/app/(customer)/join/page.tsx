@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { ArrowLeft, Gift, KeyRound, Lock, Phone, User } from "lucide-react";
+import { broadcastSyncPulse } from "@/lib/offline/saved-coupons";
 
 const CONFETTI = [
   { x: -75, y: -55, c: "#FFB300" },
@@ -82,6 +83,7 @@ function JoinFormInner() {
       }
 
       if (mode === "register") {
+        broadcastSyncPulse("customer_registered");
         setUnlocked(
           json.welcomeReward ?? {
             title: "Welcome Reward Ready!",
@@ -89,6 +91,7 @@ function JoinFormInner() {
           }
         );
       } else {
+        broadcastSyncPulse("customer_logged_in");
         router.push("/");
         router.refresh();
       }

@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -13,7 +14,12 @@ import { usePathname } from "next/navigation";
 import { CloudOff, Lock } from "lucide-react";
 import { getPosLocalDb } from "@/lib/offline/db";
 import { ensureLocalSeedData } from "@/lib/offline/seed-local";
-import { getSyncStatusSummary, runPosSyncOnce, type SyncStatusSummary } from "@/lib/offline/sync-engine";
+import { subscribeSyncPulse } from "@/lib/offline/saved-coupons";
+import {
+  getSyncStatusSummary,
+  runPosSyncOnce,
+  type SyncStatusSummary,
+} from "@/lib/offline/sync-engine";
 import { verifyAdminPinOffline } from "@/lib/offline/crypto-local";
 
 interface PosContextValue {
@@ -47,6 +53,8 @@ function subscribeOnline(cb: () => void) {
   };
 }
 
+const POLL_INTERVAL_MS = 6000;
+
 export function PosProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isOnline = useSyncExternalStore(
@@ -56,7 +64,6 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   );
   const [ready, setReady] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
-  const [signedInOnce, setSignedInOnce] = useState(true);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [dataRevision, setDataRevision] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSummary>({
@@ -69,27 +76,27 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   const [locked, setLocked] = useState(false);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
 
   const bumpRevision = useCallback(() => setDataRevision((r) => r + 1), []);
 
   const refreshSyncStatus = useCallback(async () => {
     const summary = await getSyncStatusSummary();
-    setSyncStatus(summary);
+    if (mountedRef.current) setSyncStatus(summary);
   }, []);
 
   const refreshPinStatus = useCallback(async () => {
     const db = getPosLocalDb();
     const rec = await db.sync_meta.get("admin_pin_hash");
-    setPinHash(rec?.value ?? null);
+    if (mountedRef.current) setPinHash(rec?.value ?? null);
   }, []);
 
   const triggerSync = useCallback(async () => {
     const res = await runPosSyncOnce();
+    if (!mountedRef.current) return;
     setAuthRequired(res.authRequired);
-    if (!res.authRequired && navigator.onLine) {
-      const db = getPosLocalDb();
-      await db.sync_meta.put({ key: "cloud_signed_in_once", value: "1" }).catch(() => {});
-      setSignedInOnce(true);
+    if (!res.authRequired) {
+      setBannerDismissed(false);
     }
     await refreshSyncStatus();
     if (res.pushed > 0 || res.pulled > 0) {
@@ -98,50 +105,55 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   }, [bumpRevision, refreshSyncStatus]);
 
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
     (async () => {
       const db = getPosLocalDb();
       await ensureLocalSeedData(db);
       const pinRec = await db.sync_meta.get("admin_pin_hash");
-      const signedInRec = await db.sync_meta.get("cloud_signed_in_once");
       const summary = await getSyncStatusSummary();
-      if (cancelled) return;
+      if (!mountedRef.current) return;
       setPinHash(pinRec?.value ?? null);
-      setSignedInOnce(Boolean(signedInRec?.value));
       setLocked(Boolean(pinRec?.value));
       setSyncStatus(summary);
       setReady(true);
-      if (navigator.onLine) {
-        const res = await runPosSyncOnce();
-        if (!cancelled) {
-          setAuthRequired(res.authRequired);
-          await refreshSyncStatus();
-          bumpRevision();
-        }
-      }
     })();
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
     };
-  }, [bumpRevision, refreshSyncStatus]);
+  }, []);
 
-  // Re-check sync when returning from /admin/login or regaining connectivity,
-  // and poll every 5s while online & signed in so new customer sign-ups appear live.
+  // Single smart sync loop: runs on mount/ready, online, focus, BroadcastChannel pulse,
+  // and gently every 6s when tab is visible. Zero overlapping runs or needless re-renders!
   useEffect(() => {
     if (!ready || !isOnline) return undefined;
-    const t = setTimeout(() => {
-      void triggerSync();
-    }, 400);
-    if (authRequired) return () => clearTimeout(t);
 
-    const interval = setInterval(() => {
+    const kick = window.setTimeout(() => {
+      void triggerSync();
+    }, 0);
+    if (authRequired) return () => window.clearTimeout(kick);
+
+    const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void triggerSync();
       }
-    }, 2000);
+    }, POLL_INTERVAL_MS);
+
+    const onVisibleOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void triggerSync();
+      }
+    };
+    const unsubPulse = subscribeSyncPulse(() => void triggerSync());
+
+    window.addEventListener("focus", onVisibleOrFocus);
+    document.addEventListener("visibilitychange", onVisibleOrFocus);
+
     return () => {
-      clearTimeout(t);
-      clearInterval(interval);
+      window.clearTimeout(kick);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onVisibleOrFocus);
+      document.removeEventListener("visibilitychange", onVisibleOrFocus);
+      unsubPulse();
     };
   }, [isOnline, ready, authRequired, pathname, triggerSync]);
 
@@ -195,14 +207,14 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       <div className="flex min-h-dvh flex-col">
-        {authRequired && !signedInOnce && !bannerDismissed && isOnline && pathname !== "/admin/login" && (
+        {authRequired && !bannerDismissed && isOnline && pathname !== "/admin/login" && (
           <div
             role="alert"
             className="no-print flex items-center justify-between gap-3 border-b border-pos-warning/40 bg-pos-warning-bg px-4 py-2 text-xs font-semibold text-pos-warning"
           >
             <span className="flex items-center gap-2">
               <CloudOff className="h-4 w-4 shrink-0" />
-              Sign in once to connect your shop and load registered customers.
+              Cloud session expired — sign in to sync customers, stickers &amp; coupons.
             </span>
             <div className="flex items-center gap-2">
               <Link

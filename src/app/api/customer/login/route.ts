@@ -6,6 +6,8 @@ import {
   hasSupabaseAdminEnv,
   verifyPinScrypt,
 } from "@/lib/auth/customer-session";
+import { claimCookieCouponsForCustomer } from "@/lib/auth/saved-coupons-cookie";
+import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { loginCustomerSchema } from "@/lib/validation";
 
@@ -92,6 +94,7 @@ export async function POST(req: Request) {
   }
 
   await createCustomerSessionCookie(customer.id, req.headers.get("user-agent"));
+  await claimCookieCouponsForCustomer(customer.id);
 
   // Auto-check-in on login (reusing any active waiting check-in) so the customer
   // appears immediately in the Billing ARRIVED queue on the owner's tablet.
@@ -113,7 +116,6 @@ export async function POST(req: Request) {
       .eq("id", 1)
       .maybeSingle();
     const expiryMins = settings?.checkin_expiry_minutes ?? 120;
-    const { generateUuidV7 } = await import("@/lib/offline/crypto-local");
     await admin.from("check_ins").insert({
       id: generateUuidV7(),
       customer_id: customer.id,

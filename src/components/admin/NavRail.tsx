@@ -5,12 +5,15 @@ import { usePathname } from "next/navigation";
 import {
   BarChart3,
   Calculator,
+  Cloud,
+  CloudOff,
   CupSoda,
   Lock,
   MessageSquare,
   Package,
   QrCode,
   ReceiptIndianRupee,
+  RefreshCw,
   Settings,
   Users,
 } from "lucide-react";
@@ -30,7 +33,8 @@ const NAV_ITEMS = [
 
 export function NavRail() {
   const pathname = usePathname();
-  const { lockPos, hasPinConfigured } = usePos();
+  const { isOnline, authRequired, syncStatus, triggerSync, lockPos, hasPinConfigured } = usePos();
+  const waitingCount = syncStatus.pendingCount + syncStatus.failedCount;
 
   return (
     <aside
@@ -41,10 +45,49 @@ export function NavRail() {
         <Link
           href="/"
           title="Customer View"
-          className="mb-1.5 flex h-11 w-11 items-center justify-center rounded-[12px] bg-pos-primary text-sm font-extrabold text-white shadow-sm"
+          className="mb-1 flex h-11 w-11 items-center justify-center rounded-[12px] bg-pos-primary text-sm font-extrabold text-white shadow-sm"
         >
           FS
         </Link>
+
+        <button
+          type="button"
+          onClick={() => void triggerSync()}
+          title={
+            !isOnline
+              ? "Offline — billing saved locally"
+              : authRequired
+                ? "Sign in needed to sync"
+                : waitingCount > 0
+                  ? `${waitingCount} waiting to sync — tap to retry`
+                  : "Online & synced — tap to sync now"
+          }
+          className={[
+            "mb-1.5 flex w-full items-center justify-center gap-1 rounded-full px-1.5 py-1 text-[10px] font-bold transition",
+            !isOnline || authRequired || syncStatus.failedCount > 0
+              ? "bg-pos-warning-bg text-pos-warning"
+              : waitingCount > 0
+                ? "bg-amber-100 text-amber-800"
+                : "bg-emerald-50 text-emerald-700",
+          ].join(" ")}
+        >
+          {!isOnline ? (
+            <CloudOff className="h-3 w-3 shrink-0" />
+          ) : waitingCount > 0 ? (
+            <RefreshCw className="h-3 w-3 shrink-0" />
+          ) : (
+            <Cloud className="h-3 w-3 shrink-0" />
+          )}
+          <span className="truncate">
+            {!isOnline
+              ? "Offline"
+              : authRequired
+                ? "Sign in"
+                : waitingCount > 0
+                  ? `${waitingCount} sync`
+                  : "Online"}
+          </span>
+        </button>
 
         {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
           const active =

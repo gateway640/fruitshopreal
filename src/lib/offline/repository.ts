@@ -360,8 +360,12 @@ export async function savePaidBillAtomic(params: {
         });
       }
 
-      // Mark applied one-time coupon used
+      // Guard against double-using a one-time coupon inside the atomic transaction
       if (bill.applied_coupon_id) {
+        const couponRow = await db.coupons.get(bill.applied_coupon_id);
+        if (!couponRow || couponRow.status !== "unused") {
+          throw new Error("This coupon has already been used or disabled.");
+        }
         await db.coupons.update(bill.applied_coupon_id, {
           status: "used",
           used_bill_id: billId,
@@ -370,13 +374,30 @@ export async function savePaidBillAtomic(params: {
         });
       }
 
-      // Mark check-in billed
+      // Mark selected check-in AND any other active waiting check-in for this customer as billed
+      const resolvedCheckInIds: string[] = [];
       if (params.checkInId) {
         await db.check_ins.update(params.checkInId, {
           status: "billed",
           resolved_at: nowIso,
           resolved_bill_id: billId,
         });
+        resolvedCheckInIds.push(params.checkInId);
+      }
+      if (customer) {
+        const waitingForCust = await db.check_ins
+          .where("customer_id")
+          .equals(customer.id)
+          .filter((ci) => ci.status === "waiting" && ci.id !== params.checkInId)
+          .toArray();
+        for (const ci of waitingForCust) {
+          await db.check_ins.update(ci.id, {
+            status: "billed",
+            resolved_at: nowIso,
+            resolved_bill_id: billId,
+          });
+          resolvedCheckInIds.push(ci.id);
+        }
       }
 
       // Loyalty sticker, milestone rewards, and referral conversion on friend's 1st paid bill
@@ -520,6 +541,12 @@ export async function savePaidBillAtomic(params: {
 
       // Append single atomic idempotent sync event for the complete bill bundle
       const updatedCustForSync = customer ? await db.customers.get(customer.id) : null;
+      const fyCounterForSync = await db.fy_bill_counters.get(seqInfo.financialYear);
+      const stockSnapshots = [...stockQtyUpdates.entries()].map(([stock_item_id, current_qty]) => ({
+        stock_item_id,
+        current_qty,
+        updated_at: nowIso,
+      }));
       await enqueueOutboxEvent(
         db,
         "bill_bundle",
@@ -530,6 +557,9 @@ export async function savePaidBillAtomic(params: {
           bill_line_addons: billLineAddons,
           payment,
           stock_movements: stockMovements,
+          stock_qty_updates: stockSnapshots,
+          fy_bill_counter: fyCounterForSync ?? null,
+          resolved_check_in_ids: resolvedCheckInIds,
           sticker_event: stickerEvent,
           new_rewards: newRewards,
           converted_referral: convertedReferral,
@@ -594,6 +624,7 @@ export async function cancelBillAtomic(params: {
         .filter((m) => m.movement_type === "sale")
         .toArray();
       const reversalMovements: StockMovementRecord[] = [];
+      const stockQtyUpdates: Array<{ stock_item_id: string; current_qty: number; updated_at: string }> = [];
       for (const mov of origMovements) {
         const revQty = Number((-mov.qty_delta).toFixed(3));
         const revMov: StockMovementRecord = {
@@ -634,39 +665,48 @@ export async function cancelBillAtomic(params: {
             nextQty = Number((nextQty + mov.qty_delta).toFixed(3));
           }
           await db.stock_items.update(item.id, { current_qty: nextQty, updated_at: nowIso });
+          stockQtyUpdates.push({ stock_item_id: item.id, current_qty: nextQty, updated_at: nowIso });
         }
       }
       if (reversalMovements.length > 0) await db.stock_movements.bulkPut(reversalMovements);
 
       // 2. Restore applied coupon if unused/not expired/disabled
+      let restoredCoupon: CouponRecord | null = null;
       if (bill.applied_coupon_id) {
         const coupon = await db.coupons.get(bill.applied_coupon_id);
         if (coupon && coupon.status === "used" && coupon.used_bill_id === bill.id) {
           const isExpired = new Date(coupon.expires_at).getTime() < now.getTime();
-          await db.coupons.update(coupon.id, {
+          restoredCoupon = {
+            ...coupon,
             status: isExpired ? "expired" : "unused",
             used_bill_id: null,
             used_at: null,
             updated_at: nowIso,
-          });
+          };
+          await db.coupons.put(restoredCoupon);
         }
       }
 
       // 3. Restore applied personal reward used on this bill
+      let restoredReward: RewardRecord | null = null;
       if (bill.applied_reward_id) {
         const usedRew = await db.rewards.get(bill.applied_reward_id);
         if (usedRew && usedRew.status === "used" && usedRew.used_bill_id === bill.id) {
           const isExpired = new Date(usedRew.expires_at).getTime() < now.getTime();
-          await db.rewards.update(usedRew.id, {
+          restoredReward = {
+            ...usedRew,
             status: isExpired ? "expired" : "ready",
             used_bill_id: null,
             used_at: null,
             updated_at: nowIso,
-          });
+          };
+          await db.rewards.put(restoredReward);
         }
       }
 
       // 4. Reverse earned sticker + handle rewards spawned by this bill
+      let reverseStickerEvent: StickerEventRecord | null = null;
+      let updatedCustomerForSync: CustomerRecord | null = null;
       const earnEvent = await db.sticker_events
         .where("bill_id")
         .equals(bill.id)
@@ -674,7 +714,7 @@ export async function cancelBillAtomic(params: {
         .first();
       if (earnEvent && bill.customer_id) {
         const customer = await db.customers.get(bill.customer_id);
-        const reverseEvent: StickerEventRecord = {
+        reverseStickerEvent = {
           id: generateUuidV7(),
           customer_id: bill.customer_id,
           bill_id: bill.id,
@@ -685,7 +725,7 @@ export async function cancelBillAtomic(params: {
           seen_by_customer: true,
           created_at: nowIso,
         };
-        await db.sticker_events.put(reverseEvent);
+        await db.sticker_events.put(reverseStickerEvent);
 
         if (customer) {
           const rev = computeStickerReverse({
@@ -693,17 +733,20 @@ export async function cancelBillAtomic(params: {
             completedBoards: customer.completed_boards,
             boardSize,
           });
-          await db.customers.update(customer.id, {
+          updatedCustomerForSync = {
+            ...customer,
             current_stickers: rev.newCurrentStickers,
             completed_boards: rev.newCompletedBoards,
             total_visits: Math.max(0, customer.total_visits - 1),
             total_spent_paise: Math.max(0, customer.total_spent_paise - bill.total_paise),
             updated_at: nowIso,
-          });
+          };
+          await db.customers.put(updatedCustomerForSync);
         }
       }
 
       // Handle rewards earned from this bill (revoke if unused, flag if already used!)
+      const updatedSpawnedRewards: RewardRecord[] = [];
       const spawnedRewards = await db.rewards
         .where("source_bill_id")
         .equals(bill.id)
@@ -711,41 +754,47 @@ export async function cancelBillAtomic(params: {
       for (const rew of spawnedRewards) {
         if (rew.status === "used") {
           flaggedReview = true;
-          await db.rewards.update(rew.id, {
-            flagged_after_source_cancel: true,
-            updated_at: nowIso,
-          });
+          const updated = { ...rew, flagged_after_source_cancel: true, updated_at: nowIso };
+          await db.rewards.put(updated);
+          updatedSpawnedRewards.push(updated);
         } else if (rew.status === "ready") {
-          await db.rewards.update(rew.id, {
-            status: "revoked",
+          const updated = {
+            ...rew,
+            status: "revoked" as const,
             revoked_reason: `Source bill ${bill.bill_number} cancelled: ${cleanReason}`,
             updated_at: nowIso,
-          });
+          };
+          await db.rewards.put(updated);
+          updatedSpawnedRewards.push(updated);
         }
       }
 
       // Handle referral converted by this bill
+      let revokedReferral = null;
       const convertedRef = await db.referrals
         .where("status")
         .equals("converted")
         .filter((r) => r.qualifying_bill_id === bill.id)
         .first();
       if (convertedRef) {
-        await db.referrals.update(convertedRef.id, {
-          status: "revoked",
+        revokedReferral = {
+          ...convertedRef,
+          status: "revoked" as const,
           qualifying_bill_id: null,
           converted_at: null,
-        });
+        };
+        await db.referrals.put(revokedReferral);
       }
 
       // Optional refund payment entry for Day Closing accuracy
+      let refundPayment: PaymentRecord | null = null;
       const origPayment = await db.payments
         .where("bill_id")
         .equals(bill.id)
         .filter((p) => p.direction === "in")
         .first();
       if (origPayment) {
-        await db.payments.put({
+        refundPayment = {
           id: generateUuidV7(),
           bill_id: bill.id,
           direction: "out",
@@ -756,7 +805,8 @@ export async function cancelBillAtomic(params: {
           upi_ref_note: `Refund for cancelled ${bill.bill_number}`,
           business_date: getIstDateString(now),
           confirmed_at: nowIso,
-        });
+        };
+        await db.payments.put(refundPayment);
       }
 
       const cancelledBill: BillRecord = {
@@ -781,7 +831,22 @@ export async function cancelBillAtomic(params: {
         db,
         "bill_bundle",
         "cancel",
-        { bill_id: bill.id, reason: cleanReason, juice_already_made: params.juiceAlreadyMade, cancelled_at: nowIso },
+        {
+          bill_id: bill.id,
+          reason: cleanReason,
+          juice_already_made: params.juiceAlreadyMade,
+          cancelled_at: nowIso,
+          cancel_flagged_review: flaggedReview,
+          reversal_movements: reversalMovements,
+          stock_qty_updates: stockQtyUpdates,
+          reverse_sticker_event: reverseStickerEvent,
+          updated_customer: updatedCustomerForSync,
+          restored_coupon: restoredCoupon,
+          restored_reward: restoredReward,
+          updated_spawned_rewards: updatedSpawnedRewards,
+          revoked_referral: revokedReferral,
+          refund_payment: refundPayment,
+        },
         `bill_bundle:cancel:${bill.id}`
       );
 
@@ -983,9 +1048,66 @@ export async function mergeCustomersLocal(primaryId: string, duplicateId: string
       });
 
       await appendAuditLog(db, "customer.merge", "customer", primaryId, { merged_from: duplicateId });
-      await enqueueOutboxEvent(db, "customer", "merge", { primary_id: primaryId, duplicate_id: duplicateId });
+      await enqueueOutboxEvent(db, "customer", "merge", {
+        primary_id: primaryId,
+        duplicate_id: duplicateId,
+        primary_customer: await db.customers.get(primaryId),
+        merged_at: nowIso,
+      });
     }
   );
+}
+
+export async function updateBillWhatsappStatusLocal(
+  billId: string,
+  status: "opened" | "skipped"
+): Promise<void> {
+  const db = getPosLocalDb();
+  const nowIso = new Date().toISOString();
+  await db.transaction("rw", [db.bills, db.sync_outbox, db.sync_meta], async () => {
+    await db.bills.update(billId, {
+      whatsapp_status: status,
+      whatsapp_opened_at: status === "opened" ? nowIso : null,
+      updated_at: nowIso,
+    });
+    await enqueueOutboxEvent(db, "bill", "whatsapp_status", {
+      id: billId,
+      whatsapp_status: status,
+      whatsapp_opened_at: status === "opened" ? nowIso : null,
+    });
+  });
+}
+
+export async function disableCouponLocal(couponId: string): Promise<void> {
+  const db = getPosLocalDb();
+  const nowIso = new Date().toISOString();
+  await db.transaction("rw", [db.coupons, db.sync_outbox, db.sync_meta], async () => {
+    await db.coupons.update(couponId, { status: "disabled", updated_at: nowIso });
+    await enqueueOutboxEvent(db, "coupon", "update", {
+      id: couponId,
+      status: "disabled",
+      updated_at: nowIso,
+    });
+  });
+}
+
+export async function enqueueEntitySync(
+  entityType:
+    | "offer_rule"
+    | "category"
+    | "menu_item"
+    | "item_size"
+    | "stock_item"
+    | "shop_settings"
+    | "message_log"
+    | "customer",
+  operation: "upsert" | "insert",
+  payload: Record<string, unknown>
+): Promise<void> {
+  const db = getPosLocalDb();
+  await db.transaction("rw", [db.sync_outbox, db.sync_meta], async () => {
+    await enqueueOutboxEvent(db, entityType, operation, payload);
+  });
 }
 
 export async function generateCouponBatchLocal(params: {

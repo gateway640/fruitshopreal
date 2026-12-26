@@ -7,11 +7,12 @@ import { usePos } from "@/components/admin/PosProvider";
 import { rupeesToPaise } from "@/lib/domain/money";
 import { hashAdminPinOffline } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
+import { enqueueEntitySync } from "@/lib/offline/repository";
 import { exportLocalBackupJson } from "@/lib/offline/sync-engine";
 import type { ShopSettingsRecord } from "@/lib/types/domain";
 
 export default function AdminSettingsPage() {
-  const { ready, authRequired, refreshPinStatus, bumpRevision } = usePos();
+  const { ready, authRequired, refreshPinStatus, refreshSyncStatus, triggerSync, bumpRevision } = usePos();
   const [form, setForm] = useState<ShopSettingsRecord | null>(null);
   const [newPin, setNewPin] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -28,8 +29,12 @@ export default function AdminSettingsPage() {
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
-    await getPosLocalDb().shop_settings.put({ ...form, updated_at: new Date().toISOString() });
-    setNotice("Shop settings saved!");
+    const updated = { ...form, updated_at: new Date().toISOString() };
+    await getPosLocalDb().shop_settings.put(updated);
+    await enqueueEntitySync("shop_settings", "upsert", updated as unknown as Record<string, unknown>);
+    setNotice("Shop settings saved & queued for cloud sync!");
+    await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 
@@ -198,6 +203,65 @@ export default function AdminSettingsPage() {
               />
             </label>
           </div>
+          <details className="mt-4 rounded-[10px] border border-pos-border bg-pos-bg p-3 text-xs">
+            <summary className="cursor-pointer font-bold text-pos-ink">
+              More shop details (GST mode, Address &amp; Social buttons)
+            </summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="font-bold">
+                GST Scheme
+                <select
+                  value={form.gst_mode}
+                  onChange={(e) => setForm({ ...form, gst_mode: e.target.value as "regular" | "composition" })}
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-white px-2 text-xs"
+                >
+                  <option value="composition">Composition (Bill of Supply)</option>
+                  <option value="regular">Regular GST (Tax Invoice)</option>
+                </select>
+              </label>
+              <label className="font-bold">
+                Price Tax Mode
+                <select
+                  value={form.price_tax_mode}
+                  onChange={(e) => setForm({ ...form, price_tax_mode: e.target.value as "inclusive" | "exclusive" })}
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-white px-2 text-xs"
+                >
+                  <option value="inclusive">Tax Inclusive</option>
+                  <option value="exclusive">Tax Exclusive</option>
+                </select>
+              </label>
+              <label className="font-bold">
+                Shop Address
+                <input
+                  value={form.address_line ?? ""}
+                  onChange={(e) => setForm({ ...form, address_line: e.target.value })}
+                  placeholder="Street, Area"
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-white px-3 text-xs"
+                />
+              </label>
+              <label className="font-bold">
+                Google Review Link
+                <input
+                  type="url"
+                  value={form.google_review_url ?? ""}
+                  onChange={(e) => setForm({ ...form, google_review_url: e.target.value })}
+                  placeholder="https://g.page/r/..."
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-white px-3 text-xs"
+                />
+              </label>
+              <label className="font-bold">
+                Instagram Link
+                <input
+                  type="url"
+                  value={form.instagram_url ?? ""}
+                  onChange={(e) => setForm({ ...form, instagram_url: e.target.value })}
+                  placeholder="https://instagram.com/..."
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-white px-3 text-xs"
+                />
+              </label>
+            </div>
+          </details>
+
           <div className="mt-4">
             <button
               type="submit"

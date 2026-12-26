@@ -7,6 +7,8 @@ import {
   CreditCard,
   Gift,
   Heart,
+  KeyRound,
+  Merge,
   Phone,
   Printer,
   ReceiptIndianRupee,
@@ -19,7 +21,11 @@ import {
 import { usePos } from "@/components/admin/PosProvider";
 import { formatInr } from "@/lib/domain/money";
 import { getPosLocalDb } from "@/lib/offline/db";
-import { createCustomerLocal, issueReplacementCardLocal } from "@/lib/offline/repository";
+import {
+  createCustomerLocal,
+  issueReplacementCardLocal,
+  mergeCustomersLocal,
+} from "@/lib/offline/repository";
 import type {
   BillLineRecord,
   BillRecord,
@@ -66,6 +72,10 @@ export default function AdminCustomersPage() {
   const [addName, setAddName] = useState("");
   const [addPhone, setAddPhone] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loadedAtMs, setLoadedAtMs] = useState(0);
+  const [setupCodeResult, setSetupCodeResult] = useState<string | null>(null);
+  const [mergeTargetId, setMergeTargetId] = useState("");
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
@@ -83,6 +93,7 @@ export default function AdminCustomersPage() {
     setBills(b);
     setBillLines(bl);
     setRewards(r);
+    setLoadedAtMs(Date.now());
   }, []);
 
   useEffect(() => {
@@ -112,7 +123,14 @@ export default function AdminCustomersPage() {
         : [],
     [selected, bills]
   );
-  const custRewards = selected ? rewards.filter((r) => r.customer_id === selected.id && r.status === "ready") : [];
+  const custRewards = selected
+    ? rewards.filter(
+        (r) =>
+          r.customer_id === selected.id &&
+          r.status === "ready" &&
+          (loadedAtMs === 0 || new Date(r.expires_at).getTime() >= loadedAtMs)
+      )
+    : [];
 
   const favouriteJuice = useMemo(() => {
     if (!selected) return "Not yet";
@@ -135,12 +153,14 @@ export default function AdminCustomersPage() {
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
+    setErrorMsg(null);
+    setNotice(null);
     try {
       const { customer } = await createCustomerLocal({
         name: addName,
         phone: addPhone.trim(),
         channel: "keypad",
-        consentOffers: true,
+        consentOffers: false,
         issueCard: false,
       });
       setAddName("");
@@ -151,7 +171,44 @@ export default function AdminCustomersPage() {
       void triggerSync();
       bumpRevision();
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not add customer.");
+      setErrorMsg(err instanceof Error ? err.message : "Could not add customer.");
+    }
+  }
+
+  async function handleIssueSetupCode(customerId: string) {
+    setErrorMsg(null);
+    setSetupCodeResult(null);
+    try {
+      const res = await fetch("/api/pos/customers/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerId, action: "setup_code" }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setErrorMsg(json.error ?? "Could not issue setup code.");
+        return;
+      }
+      setSetupCodeResult(json.setupCode);
+      setNotice(`One-time setup code ready: ${json.setupCode} (valid 24 hours).`);
+    } catch {
+      setErrorMsg("Connect to the internet and sign in to issue a setup code.");
+    }
+  }
+
+  async function handleMerge() {
+    if (!selected || !mergeTargetId) return;
+    if (!window.confirm(`Merge duplicate into ${selected.name}? Stickers & bills will combine.`)) return;
+    setErrorMsg(null);
+    try {
+      await mergeCustomersLocal(selected.id, mergeTargetId);
+      setMergeTargetId("");
+      setNotice("Customers merged cleanly!");
+      await refreshSyncStatus();
+      void triggerSync();
+      bumpRevision();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Merge failed.");
     }
   }
 
@@ -171,6 +228,11 @@ export default function AdminCustomersPage() {
       {notice && (
         <p className="no-print rounded-[10px] border border-pos-primary/30 bg-pos-primary/10 px-3 py-2.5 text-xs font-bold text-pos-primary">
           {notice}
+        </p>
+      )}
+      {errorMsg && (
+        <p className="no-print rounded-[10px] border border-pos-danger/30 bg-pos-danger-bg px-3 py-2.5 text-xs font-bold text-pos-danger">
+          {errorMsg}
         </p>
       )}
 
@@ -314,12 +376,21 @@ export default function AdminCustomersPage() {
                     </p>
                   </div>
                 </div>
-                {custRewards.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1.5 text-xs font-extrabold text-amber-800">
-                    <Gift className="h-4 w-4" />
-                    {custRewards.length} Free Reward Ready!
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {custRewards.length > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1.5 text-xs font-extrabold text-amber-800">
+                      <Gift className="h-4 w-4" />
+                      {custRewards.length} Free Reward Ready!
+                    </span>
+                  )}
+                  <Link
+                    href={`/admin?customer=${encodeURIComponent(selected.id)}`}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-pos-primary px-4 text-xs font-extrabold text-white"
+                  >
+                    <ReceiptIndianRupee className="h-4 w-4" />
+                    Bill Now
+                  </Link>
+                </div>
               </div>
 
               {/* Big Visual Stat Cards */}
@@ -415,6 +486,7 @@ export default function AdminCustomersPage() {
                       await issueReplacementCardLocal(selected.id, "Issued from customer profile");
                       setNotice(`New QR card ready for ${selected.name}.`);
                       await refreshSyncStatus();
+                      void triggerSync();
                       bumpRevision();
                     }}
                     className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-pos-border bg-white px-3.5 text-xs font-bold text-pos-ink"
@@ -423,6 +495,55 @@ export default function AdminCustomersPage() {
                   </button>
                 </div>
               </div>
+
+              {/* Account Tools (Setup Code for web login & Duplicate Merge) */}
+              <details className="no-print rounded-[12px] border border-pos-border bg-pos-bg p-3 text-xs">
+                <summary className="cursor-pointer font-bold text-pos-ink">
+                  Account tools (Web setup code &amp; Merge duplicates)
+                </summary>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  {!selected.has_web_login && selected.phone && (
+                    <button
+                      type="button"
+                      onClick={() => void handleIssueSetupCode(selected.id)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-pos-ink px-3 text-xs font-bold text-white"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      Issue Web Setup Code
+                    </button>
+                  )}
+                  {setupCodeResult && (
+                    <span className="rounded bg-amber-100 px-2.5 py-1 font-mono text-xs font-black tracking-widest text-amber-900">
+                      {setupCodeResult}
+                    </span>
+                  )}
+                  <div className="flex flex-1 flex-wrap items-center gap-2 min-w-[240px]">
+                    <select
+                      value={mergeTargetId}
+                      onChange={(e) => setMergeTargetId(e.target.value)}
+                      className="h-9 flex-1 rounded-[8px] border border-pos-border bg-white px-2 text-xs"
+                    >
+                      <option value="">Merge duplicate into {selected.name}...</option>
+                      {customers
+                        .filter((c) => c.id !== selected.id)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.phone ?? "Card"})
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!mergeTargetId}
+                      onClick={() => void handleMerge()}
+                      className="inline-flex h-9 items-center gap-1 rounded-[8px] border border-pos-danger/40 bg-pos-danger-bg px-3 font-bold text-pos-danger disabled:opacity-50"
+                    >
+                      <Merge className="h-3.5 w-3.5" />
+                      Merge
+                    </button>
+                  </div>
+                </div>
+              </details>
 
               {/* Recent Bills */}
               <div className="no-print">

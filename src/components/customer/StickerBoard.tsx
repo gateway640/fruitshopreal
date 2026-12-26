@@ -1,14 +1,18 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Gift } from "lucide-react";
+import { Award, Gift } from "lucide-react";
+import type { CustomerMilestoneDto } from "@/lib/types/domain";
 import { FRUIT_ORDER, FruitIcon } from "./FruitIllustrations";
 
 interface StickerBoardProps {
   totalSlots?: number;
   filledCount: number;
+  completedBoards?: number;
+  milestones?: readonly CustomerMilestoneDto[];
   milestoneSlots?: readonly number[];
   newestSlot?: number | null;
+  animateKey?: string | null;
 }
 
 const TILTS = [-7, 5, -4, 6, -5, 4, -6, 7, -4, 5];
@@ -16,17 +20,38 @@ const TILTS = [-7, 5, -4, 6, -5, 4, -6, 7, -4, 5];
 export function StickerBoard({
   totalSlots = 10,
   filledCount,
-  milestoneSlots = [5, 10],
+  completedBoards = 0,
+  milestones,
+  milestoneSlots,
   newestSlot = null,
+  animateKey = null,
 }: StickerBoardProps) {
-  const slots = Array.from({ length: totalSlots }, (_, idx) => idx + 1);
+  const safeTotal = Math.max(2, totalSlots);
+  const slots = Array.from({ length: safeTotal }, (_, idx) => idx + 1);
+
+  const milestoneMap = new Map<number, string>();
+  if (milestones && milestones.length > 0) {
+    for (const m of milestones) {
+      if (m.slot <= safeTotal) milestoneMap.set(m.slot, m.label);
+    }
+  } else {
+    const fallbackSlots = milestoneSlots ?? [Math.min(5, safeTotal), safeTotal];
+    for (const s of fallbackSlots) {
+      if (s <= safeTotal) milestoneMap.set(s, s === safeTotal ? "FREE" : "REWARD");
+    }
+  }
+
+  const orderedMilestoneSlots = [...milestoneMap.keys()].sort((a, b) => a - b);
   const nextMilestone =
-    milestoneSlots.find((m) => m > filledCount) ?? milestoneSlots[milestoneSlots.length - 1] ?? totalSlots;
+    orderedMilestoneSlots.find((m) => m > filledCount) ??
+    orderedMilestoneSlots[orderedMilestoneSlots.length - 1] ??
+    safeTotal;
   const remaining = Math.max(0, nextMilestone - filledCount);
+  const highlightSlot = newestSlot ?? (animateKey && filledCount > 0 ? filledCount : null);
 
   return (
     <section className="customer-card p-4 sm:p-5" aria-label="Loyalty sticker board">
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-3 flex items-start justify-between gap-2">
         <div>
           <h2 className="font-display text-xl font-bold leading-tight text-berry-ink">
             Your Sticker Board
@@ -37,25 +62,35 @@ export function StickerBoard({
               : `${remaining} more ${remaining === 1 ? "visit" : "visits"} to your reward`}
           </p>
         </div>
-        <div className="rounded-full bg-cream-soft px-3 py-1 text-sm font-extrabold text-berry-ink tabular-nums">
-          {filledCount}/{totalSlots}
+        <div className="flex flex-col items-end gap-1">
+          <div className="rounded-full bg-cream-soft px-3 py-1 text-sm font-extrabold text-berry-ink tabular-nums">
+            {filledCount}/{safeTotal}
+          </div>
+          {completedBoards > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-lime/25 px-2 py-0.5 text-[10px] font-extrabold text-[#28470F]">
+              <Award className="h-3 w-3" aria-hidden="true" />
+              {completedBoards} {completedBoards === 1 ? "board" : "boards"} done
+            </span>
+          )}
         </div>
       </div>
 
       <div className="grid grid-cols-5 gap-2 sm:gap-3">
         {slots.map((slot) => {
           const filled = slot <= filledCount;
-          const isMilestone = milestoneSlots.includes(slot);
-          const isNewest = newestSlot === slot;
+          const badgeLabel = milestoneMap.get(slot);
+          const isMilestone = badgeLabel !== undefined;
+          const isNewest = highlightSlot === slot && filled;
           const tilt = TILTS[(slot - 1) % TILTS.length] ?? 0;
           const fruit = FRUIT_ORDER[(slot - 1) % FRUIT_ORDER.length]!;
 
           return (
             <div key={slot} className="relative flex flex-col items-center">
               <motion.div
-                initial={isNewest ? { scale: 1.55, rotate: tilt - 14, opacity: 0.4 } : false}
+                key={isNewest && animateKey ? `${slot}-${animateKey}` : String(slot)}
+                initial={isNewest ? { scale: 1.6, rotate: tilt - 18, opacity: 0.35 } : false}
                 animate={{ scale: 1, rotate: filled ? tilt : 0, opacity: 1 }}
-                transition={{ type: "spring", stiffness: 360, damping: 18 }}
+                transition={{ type: "spring", stiffness: 360, damping: 16 }}
                 className={[
                   "flex aspect-square w-full min-w-[48px] max-w-[68px] items-center justify-center rounded-full transition-colors",
                   filled
@@ -63,7 +98,7 @@ export function StickerBoard({
                     : "border-2 border-dashed border-berry-ink/25 bg-cream/70",
                   isMilestone && !filled ? "border-watermelon bg-watermelon/10" : "",
                 ].join(" ")}
-                aria-label={`Slot ${slot}${filled ? ", collected" : ""}${isMilestone ? ", reward milestone" : ""}`}
+                aria-label={`Slot ${slot}${filled ? ", collected" : ""}${isMilestone ? `, ${badgeLabel} reward` : ""}`}
               >
                 {filled ? (
                   <FruitIcon kind={fruit} className="h-9 w-9 sm:h-11 sm:w-11" />
@@ -78,7 +113,7 @@ export function StickerBoard({
 
               {isMilestone && (
                 <span className="mt-1 rounded-full bg-grape px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                  {slot === 5 ? "10%" : "FREE"}
+                  {badgeLabel}
                 </span>
               )}
             </div>

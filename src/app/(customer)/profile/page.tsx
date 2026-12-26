@@ -1,42 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LogOut, Trash2 } from "lucide-react";
+import { LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { formatInr } from "@/lib/domain/money";
-
-interface BillSummary {
-  id: string;
-  bill_number: string;
-  business_date: string;
-  total_paise: number;
-  status: string;
-}
+import { useCustomerMe } from "@/lib/hooks/useCustomerMe";
+import { broadcastSyncPulse } from "@/lib/offline/saved-coupons";
 
 export default function CustomerProfilePage() {
   const router = useRouter();
-  const [loaded, setLoaded] = useState(false);
-  const [auth, setAuth] = useState(false);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [bills, setBills] = useState<BillSummary[]>([]);
+  const { data, loading, refreshing, refresh } = useCustomerMe();
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch("/api/customer/me", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.authenticated && json.customer) {
-          setAuth(true);
-          setName(json.customer.name ?? "");
-          setPhone(json.customer.phone ?? "");
-          setBills(json.bills ?? []);
-        }
-      })
-      .finally(() => setLoaded(true));
-  }, []);
+  const auth = Boolean(data?.authenticated && data?.customer);
+  const name = nameDraft ?? data?.customer?.name ?? "";
+  const phone = data?.customer?.phone ?? "";
+  const bills = data?.bills ?? [];
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -48,8 +30,14 @@ export default function CustomerProfilePage() {
       body: JSON.stringify({ name: name.trim() }),
     });
     const json = await res.json();
-    if (!res.ok) setErr(json.error ?? "Update failed");
-    else setMsg("Saved.");
+    if (!res.ok) {
+      setErr(json.error ?? "Update failed");
+    } else {
+      setMsg("Saved.");
+      setNameDraft(null);
+      broadcastSyncPulse("customer_profile");
+      await refresh();
+    }
   }
 
   async function handleLogout() {
@@ -69,12 +57,15 @@ export default function CustomerProfilePage() {
     }
   }
 
-  if (!loaded) return <div className="customer-card h-64 animate-pulse bg-cream-soft/70" />;
+  if (loading) return <div className="customer-card h-64 animate-pulse bg-cream-soft/70" />;
   if (!auth) {
     return (
       <main className="customer-card p-6 text-center">
         <h1 className="font-display text-2xl font-extrabold text-berry-ink">Not signed in</h1>
-        <Link href="/join?mode=login" className="btn-chunky btn-chunky-mango mt-4 flex min-h-[48px] items-center justify-center rounded-2xl text-sm font-extrabold">
+        <Link
+          href="/join?mode=login"
+          className="btn-chunky btn-chunky-mango mt-4 flex min-h-[48px] items-center justify-center rounded-2xl text-sm font-extrabold"
+        >
           Log in
         </Link>
       </main>
@@ -83,30 +74,53 @@ export default function CustomerProfilePage() {
 
   return (
     <main className="flex flex-col gap-4 pb-6">
-      <header className="flex items-center justify-between">
+      <header className="flex items-center justify-between gap-2">
         <h1 className="font-display text-3xl font-extrabold text-berry-ink">Profile</h1>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="flex min-h-[48px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-extrabold text-grape shadow-sm"
-        >
-          <LogOut className="h-4 w-4" />
-          Log out
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            disabled={refreshing}
+            aria-label="Refresh visit history"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-grape shadow-sm"
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-extrabold text-grape shadow-sm"
+          >
+            <LogOut className="h-4 w-4" />
+            Log out
+          </button>
+        </div>
       </header>
 
       <form onSubmit={handleSave} className="customer-card flex flex-col gap-3 p-4">
         <label className="flex flex-col gap-1 text-xs font-extrabold">
           Name
-          <input required value={name} onChange={(e) => setName(e.target.value)} className="h-12 rounded-2xl border-2 border-berry-ink/15 px-3 text-sm font-bold" />
+          <input
+            required
+            value={name}
+            onChange={(e) => setNameDraft(e.target.value)}
+            className="h-12 rounded-2xl border-2 border-berry-ink/15 px-3 text-sm font-bold"
+          />
         </label>
         <label className="flex flex-col gap-1 text-xs font-extrabold">
           Mobile number
-          <input readOnly value={phone} className="h-12 rounded-2xl border-2 border-berry-ink/10 bg-cream px-3 text-sm font-bold text-berry-ink/70 tabular-nums" />
+          <input
+            readOnly
+            value={phone}
+            className="h-12 rounded-2xl border-2 border-berry-ink/10 bg-cream px-3 text-sm font-bold text-berry-ink/70 tabular-nums"
+          />
         </label>
         {msg && <p className="rounded-xl bg-lime/20 px-3 py-2 text-xs font-bold text-[#28470F]">{msg}</p>}
         {err && <p className="rounded-xl bg-pos-danger-bg px-3 py-2 text-xs font-bold text-pos-danger">{err}</p>}
-        <button type="submit" className="btn-chunky btn-chunky-mango min-h-[48px] rounded-2xl font-display text-base font-bold">
+        <button
+          type="submit"
+          className="btn-chunky btn-chunky-mango min-h-[48px] rounded-2xl font-display text-base font-bold"
+        >
           Save name
         </button>
       </form>
@@ -134,7 +148,11 @@ export default function CustomerProfilePage() {
 
       <div className="flex items-center justify-between px-1 text-xs">
         <Link href="/privacy" className="font-bold text-grape underline">Privacy notice</Link>
-        <button type="button" onClick={handleDeleteAccount} className="inline-flex min-h-[44px] items-center gap-1 font-bold text-pos-danger">
+        <button
+          type="button"
+          onClick={handleDeleteAccount}
+          className="inline-flex min-h-[44px] items-center gap-1 font-bold text-pos-danger"
+        >
           <Trash2 className="h-4 w-4" />
           Request deletion
         </button>

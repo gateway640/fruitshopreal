@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   CheckCircle2,
   Gift,
   MapPinCheckInside,
+  RefreshCw,
   Sparkles,
+  TicketPercent,
   UserCircle2,
   UtensilsCrossed,
 } from "lucide-react";
@@ -17,63 +19,24 @@ import {
   WatermelonIcon,
 } from "@/components/customer/FruitIllustrations";
 import { StickerBoard } from "@/components/customer/StickerBoard";
-
-interface MeResponse {
-  authenticated: boolean;
-  shop: {
-    shop_name: string;
-    tagline: string | null;
-    sticker_board_size: number;
-  };
-  customer?: {
-    id: string;
-    name: string;
-    current_stickers: number;
-    completed_boards: number;
-    total_visits: number;
-  };
-  rewards?: Array<{ id: string; title: string; status: string }>;
-  newestStickerSlot?: number | null;
-  activeCheckIn?: { id: string; expires_at: string } | null;
-}
+import { formatInr } from "@/lib/domain/money";
+import { useCustomerMe } from "@/lib/hooks/useCustomerMe";
+import { broadcastSyncPulse } from "@/lib/offline/saved-coupons";
 
 export default function CustomerHomePage() {
-  const [data, setData] = useState<MeResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [checkingIn, setCheckingIn] = useState(false);
-  const [checkedInMsg, setCheckedInMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const {
+    data,
+    loading,
+    refreshing,
+    loadedAtMs,
+    fetchError,
+    justEarnedSticker,
+    animateStickerKey,
+    refresh,
+  } = useCustomerMe();
 
-  useEffect(() => {
-    let mounted = true;
-    fetch("/api/customer/me", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((json: MeResponse) => {
-        if (!mounted) return;
-        setData(json);
-        if (json.activeCheckIn) {
-          setCheckedInMsg("The counter can see you!");
-        }
-      })
-      .catch(() => {
-        if (mounted) {
-          setData({
-            authenticated: false,
-            shop: {
-              shop_name: "FreshSip Juice Bar",
-              tagline: "Pressed fresh every glass",
-              sticker_board_size: 10,
-            },
-          });
-        }
-      })
-      .finally(() => {
-        if (mounted) setLoading(false);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   async function handleCheckIn() {
     setCheckingIn(true);
@@ -84,7 +47,8 @@ export default function CustomerHomePage() {
       if (!res.ok) {
         setErrorMsg(json.error ?? "Could not check in right now.");
       } else {
-        setCheckedInMsg("The counter can see you!");
+        broadcastSyncPulse("customer_checkin");
+        await refresh();
       }
     } catch {
       setErrorMsg("Network error. Please try again or tell the counter your name.");
@@ -96,31 +60,79 @@ export default function CustomerHomePage() {
   const shopName = data?.shop.shop_name ?? "FreshSip Juice Bar";
   const tagline = data?.shop.tagline ?? "Pressed fresh every glass";
   const boardSize = data?.shop.sticker_board_size ?? 10;
-  const readyRewards = (data?.rewards ?? []).filter((r) => r.status === "ready");
+  const nowMs = loadedAtMs || 0;
+
+  const readyRewards = (data?.rewards ?? []).filter(
+    (r) => r.status === "ready" && (nowMs === 0 || new Date(r.expires_at).getTime() >= nowMs)
+  );
+  const readyCoupons = (data?.savedCoupons ?? []).filter(
+    (c) => c.status === "unused" && (nowMs === 0 || new Date(c.expires_at).getTime() >= nowMs)
+  );
+  const totalReadyCount = readyRewards.length + readyCoupons.length;
+
   const firstName = data?.customer?.name.split(" ")[0] ?? "Friend";
+  const isCheckedIn = Boolean(
+    data?.activeCheckIn &&
+      (nowMs === 0 || new Date(data.activeCheckIn.expires_at).getTime() > nowMs)
+  );
 
   return (
     <main className="flex flex-col gap-5 pb-4">
       <header className="flex items-center justify-between gap-2">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-mango shadow-sm">
+        <Link href="/" className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-mango shadow-sm">
             <MangoIcon className="h-8 w-8" />
           </div>
-          <div>
-            <p className="font-display text-xl font-extrabold leading-none text-berry-ink">
+          <div className="min-w-0">
+            <p className="truncate font-display text-xl font-extrabold leading-none text-berry-ink">
               {shopName}
             </p>
-            <p className="mt-0.5 text-xs font-bold text-grape">{tagline}</p>
+            <p className="mt-0.5 truncate text-xs font-bold text-grape">{tagline}</p>
           </div>
         </Link>
-        <Link
-          href={data?.authenticated ? "/profile" : "/join?mode=login"}
-          aria-label={data?.authenticated ? "Open profile" : "Sign in"}
-          className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-grape shadow-sm ring-1 ring-berry-ink/10"
-        >
-          <UserCircle2 className="h-6 w-6" aria-hidden="true" />
-        </Link>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {data?.authenticated && (
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              disabled={refreshing}
+              aria-label="Refresh stickers and rewards"
+              title="Refresh"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-grape shadow-sm ring-1 ring-berry-ink/10 transition active:scale-95 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-5 w-5 ${refreshing ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
+          <Link
+            href={data?.authenticated ? "/profile" : "/join?mode=login"}
+            aria-label={data?.authenticated ? "Open profile" : "Sign in"}
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-grape shadow-sm ring-1 ring-berry-ink/10"
+          >
+            <UserCircle2 className="h-6 w-6" aria-hidden="true" />
+          </Link>
+        </div>
       </header>
+
+      {justEarnedSticker && (
+        <motion.div
+          initial={{ y: -12, opacity: 0, scale: 0.96 }}
+          animate={{ y: 0, opacity: 1, scale: 1 }}
+          className="flex items-center justify-center gap-2 rounded-2xl bg-lime px-4 py-3 text-center text-sm font-extrabold text-[#1F340B] shadow-md"
+          role="status"
+        >
+          <Sparkles className="h-5 w-5 shrink-0" aria-hidden="true" />
+          New fruit sticker added!
+        </motion.div>
+      )}
+
+      {fetchError && (
+        <p className="rounded-2xl bg-pos-warning-bg px-3.5 py-2 text-center text-xs font-bold text-pos-warning">
+          {fetchError} — showing last saved view
+        </p>
+      )}
 
       {loading ? (
         <div className="customer-card h-64 animate-pulse bg-cream-soft/70" aria-busy="true" />
@@ -135,7 +147,7 @@ export default function CustomerHomePage() {
             </h1>
             <p className="mt-1 text-sm font-semibold text-berry-ink/80">
               {data.customer.total_visits} {data.customer.total_visits === 1 ? "visit" : "visits"} ·{" "}
-              {readyRewards.length} ready {readyRewards.length === 1 ? "reward" : "rewards"}
+              {totalReadyCount} ready {totalReadyCount === 1 ? "reward" : "rewards"}
             </p>
 
             <button
@@ -144,10 +156,10 @@ export default function CustomerHomePage() {
               onClick={handleCheckIn}
               className="btn-chunky btn-chunky-lime mt-4 flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl px-5 font-display text-lg font-bold disabled:opacity-70"
             >
-              {checkedInMsg ? (
+              {isCheckedIn ? (
                 <>
                   <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-                  {checkedInMsg}
+                  The counter can see you!
                 </>
               ) : (
                 <>
@@ -166,9 +178,41 @@ export default function CustomerHomePage() {
           <StickerBoard
             totalSlots={boardSize}
             filledCount={data.customer.current_stickers}
-            milestoneSlots={[5, boardSize].filter((n, i, a) => n <= boardSize && a.indexOf(n) === i)}
+            completedBoards={data.customer.completed_boards}
+            milestones={data.milestones}
             newestSlot={data.newestStickerSlot ?? null}
+            animateKey={animateStickerKey}
           />
+
+          {readyCoupons.length > 0 && (
+            <Link
+              href="/rewards"
+              className="customer-card flex items-center justify-between gap-3 border-2 border-watermelon/60 bg-gradient-to-r from-[#FFF5F7] to-white p-4"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-watermelon text-white shadow-sm">
+                  <TicketPercent className="h-6 w-6" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-watermelon">
+                    Saved Gift Sticker
+                  </p>
+                  <p className="font-display text-lg font-extrabold leading-tight text-berry-ink">
+                    {readyCoupons[0]!.discount_type === "percent"
+                      ? `${readyCoupons[0]!.discount_value / 100}% OFF`
+                      : `${formatInr(readyCoupons[0]!.discount_value)} OFF`}
+                  </p>
+                  <p className="truncate text-xs font-bold text-grape">
+                    {readyCoupons[0]!.label}
+                    {readyCoupons.length > 1 ? ` · +${readyCoupons.length - 1} more` : ""}
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-full bg-watermelon/15 px-3 py-1 text-xs font-extrabold text-watermelon">
+                Show
+              </span>
+            </Link>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <Link
@@ -178,7 +222,7 @@ export default function CustomerHomePage() {
               <Gift className="h-6 w-6 text-watermelon" aria-hidden="true" />
               <div>
                 <p className="font-display text-lg font-extrabold leading-tight text-berry-ink">
-                  {readyRewards.length} Ready
+                  {totalReadyCount} Ready
                 </p>
                 <p className="text-xs font-bold text-grape">Rewards box</p>
               </div>
@@ -250,6 +294,33 @@ export default function CustomerHomePage() {
               I already joined
             </Link>
           </section>
+
+          {readyCoupons.length > 0 && (
+            <Link
+              href="/rewards"
+              className="customer-card flex items-center justify-between gap-3 border-2 border-watermelon/60 p-4"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <TicketPercent className="h-7 w-7 shrink-0 text-watermelon" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-extrabold uppercase text-watermelon">
+                    Saved Gift Sticker
+                  </p>
+                  <p className="font-display text-lg font-extrabold leading-tight text-berry-ink">
+                    {readyCoupons[0]!.discount_type === "percent"
+                      ? `${readyCoupons[0]!.discount_value / 100}% OFF`
+                      : `${formatInr(readyCoupons[0]!.discount_value)} OFF`}
+                  </p>
+                  <p className="truncate text-xs font-bold text-grape">
+                    {readyCoupons[0]!.label}
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-full bg-mango/30 px-3 py-1 text-xs font-extrabold text-berry-ink">
+                Open
+              </span>
+            </Link>
+          )}
 
           <StickerBoard totalSlots={boardSize} filledCount={0} />
 

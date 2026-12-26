@@ -106,3 +106,66 @@ export function buildRewardExpiryIso(validityDays: number, from: Date = new Date
   d.setUTCDate(d.getUTCDate() + Math.max(1, validityDays));
   return d.toISOString();
 }
+
+/**
+ * Reconciles customer loyalty counters against the immutable sticker_events and paid bills ledgers.
+ * Protects the customer dashboard (and sync) if a cached `customers` row lags behind synced bills
+ * (for example, `customers.current_stickers = 0` despite an earned sticker event in `sticker_events`).
+ */
+export function reconcileCustomerLoyaltySnapshot(params: {
+  storedCurrentStickers: number;
+  storedCompletedBoards: number;
+  storedTotalVisits: number;
+  storedTotalSpentPaise: number;
+  boardSize: number;
+  stickerEvents: ReadonlyArray<{ event_type: "earn" | "reverse"; delta: number }>;
+  paidBills?: ReadonlyArray<{ total_paise: number }>;
+}): {
+  currentStickers: number;
+  completedBoards: number;
+  totalNetStickers: number;
+  totalVisits: number;
+  totalSpentPaise: number;
+  isStale: boolean;
+} {
+  const safeBoardSize = Math.max(2, params.boardSize);
+  const storedTotalStickers = Math.max(0, params.storedCompletedBoards * safeBoardSize + params.storedCurrentStickers);
+
+  let totalNetStickers = storedTotalStickers;
+  if (params.stickerEvents.length > 0) {
+    const ledgerNet = Math.max(
+      0,
+      params.stickerEvents.reduce((sum, ev) => sum + (ev.event_type === "earn" ? Math.abs(ev.delta || 1) : -Math.abs(ev.delta || 1)), 0)
+    );
+    totalNetStickers = ledgerNet;
+  }
+
+  const currentStickers = totalNetStickers % safeBoardSize;
+  const completedBoards = Math.floor(totalNetStickers / safeBoardSize);
+
+  let totalVisits = Math.max(0, params.storedTotalVisits);
+  let totalSpentPaise = Math.max(0, params.storedTotalSpentPaise);
+  if (params.paidBills && params.paidBills.length > 0) {
+    const billVisits = params.paidBills.length;
+    const billSpend = params.paidBills.reduce((s, b) => s + Math.max(0, Number(b.total_paise || 0)), 0);
+    if (billVisits !== totalVisits || billSpend !== totalSpentPaise) {
+      totalVisits = billVisits;
+      totalSpentPaise = billSpend;
+    }
+  }
+
+  const isStale =
+    currentStickers !== params.storedCurrentStickers ||
+    completedBoards !== params.storedCompletedBoards ||
+    totalVisits !== params.storedTotalVisits ||
+    totalSpentPaise !== params.storedTotalSpentPaise;
+
+  return {
+    currentStickers,
+    completedBoards,
+    totalNetStickers,
+    totalVisits,
+    totalSpentPaise,
+    isStale,
+  };
+}

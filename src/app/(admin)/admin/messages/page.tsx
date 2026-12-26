@@ -6,6 +6,7 @@ import { usePos } from "@/components/admin/PosProvider";
 import { buildWhatsAppUrl, interpolateTemplate } from "@/lib/domain/whatsapp";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
+import { enqueueEntitySync } from "@/lib/offline/repository";
 import type { CustomerRecord, MessageTemplateRecord, ShopSettingsRecord } from "@/lib/types/domain";
 
 const AUDIENCES = [
@@ -16,7 +17,7 @@ const AUDIENCES = [
 ] as const;
 
 export default function AdminMessagesPage() {
-  const { ready, dataRevision, bumpRevision } = usePos();
+  const { ready, dataRevision, bumpRevision, refreshSyncStatus, triggerSync } = usePos();
   const [settings, setSettings] = useState<ShopSettingsRecord | null>(null);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [templates, setTemplates] = useState<MessageTemplateRecord[]>([]);
@@ -26,6 +27,7 @@ export default function AdminMessagesPage() {
   const [templateId, setTemplateId] = useState("");
   const [offerText, setOfferText] = useState("10% off your next juice");
   const [customText, setCustomText] = useState("Hi {{name}}! Come enjoy a fresh juice at {{shop_name}} today!");
+  const [optedInOnly, setOptedInOnly] = useState(false);
   const [loadedAtMs, setLoadedAtMs] = useState(0);
 
   const load = useCallback(async () => {
@@ -57,39 +59,44 @@ export default function AdminMessagesPage() {
   const targetCustomers = useMemo(() => {
     const boardSize = settings?.sticker_board_size ?? 10;
     const now = loadedAtMs;
-    const thisMonth = new Date(now || 0).getMonth() + 1;
+    const thisMonth = now > 0 ? new Date(now).getMonth() + 1 : 0;
     const q = search.trim().toLowerCase();
     return customers.filter((c) => {
+      if (optedInOnly && !c.consent_offers) return false;
       if (q && !c.name.toLowerCase().includes(q) && !(c.phone ?? "").includes(q)) {
         return false;
       }
       if (audience === "inactive_15") {
-        return !c.last_visit_at || now - new Date(c.last_visit_at).getTime() >= 15 * 86400000;
+        return !c.last_visit_at || (now > 0 && now - new Date(c.last_visit_at).getTime() >= 15 * 86400000);
       }
       if (audience === "one_short") {
         return c.current_stickers === 4 || c.current_stickers === boardSize - 1;
       }
       if (audience === "birthday") {
-        if (!c.birthday) return false;
+        if (!c.birthday || thisMonth === 0) return false;
         return Number.parseInt(c.birthday.split("-")[1] ?? "0", 10) === thisMonth;
       }
       return true;
     });
-  }, [customers, audience, settings, loadedAtMs, search]);
+  }, [customers, audience, settings, loadedAtMs, search, optedInOnly]);
 
   const activeTemplate = templates.find((t) => t.id === templateId) ?? templates[0];
 
   async function logOpened(customer: CustomerRecord, text: string) {
-    await getPosLocalDb().message_log.put({
+    const log = {
       id: generateUuidV7(),
       customer_id: customer.id,
       template_id: templateId === "custom" ? null : activeTemplate?.id ?? null,
       bill_id: null,
       audience_key: audience,
       message_text: text,
-      status: "opened",
+      status: "opened" as const,
       opened_at: new Date().toISOString(),
-    });
+    };
+    await getPosLocalDb().message_log.put(log);
+    await enqueueEntitySync("message_log", "insert", log);
+    await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 
@@ -170,9 +177,20 @@ export default function AdminMessagesPage() {
       {/* Recipients List */}
       <section className="rounded-[14px] border border-pos-border bg-pos-surface shadow-sm overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-pos-border bg-pos-bg px-4 py-3">
-          <span className="text-sm font-extrabold text-pos-ink">
-            Customers ({targetCustomers.length})
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm font-extrabold text-pos-ink">
+              Customers ({targetCustomers.length})
+            </span>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-pos-muted">
+              <input
+                type="checkbox"
+                checked={optedInOnly}
+                onChange={(e) => setOptedInOnly(e.target.checked)}
+                className="h-4 w-4"
+              />
+              Opted-in only
+            </label>
+          </div>
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-pos-muted" />
             <input

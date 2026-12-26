@@ -7,7 +7,7 @@ import { usePos } from "@/components/admin/PosProvider";
 import { MangoIcon, OrangeIcon, PineappleIcon, WatermelonIcon } from "@/components/customer/FruitIllustrations";
 import { formatInr, rupeesToPaise } from "@/lib/domain/money";
 import { getPosLocalDb } from "@/lib/offline/db";
-import { generateCouponBatchLocal } from "@/lib/offline/repository";
+import { generateCouponBatchLocal, disableCouponLocal, enqueueEntitySync } from "@/lib/offline/repository";
 import type { CouponRecord, OfferRuleRecord, ShopSettingsRecord } from "@/lib/types/domain";
 
 function UniqueStickerCard({
@@ -143,12 +143,13 @@ function UniqueStickerCard({
 }
 
 export default function AdminOffersPage() {
-  const { ready, dataRevision, bumpRevision, refreshSyncStatus } = usePos();
+  const { ready, dataRevision, bumpRevision, refreshSyncStatus, triggerSync } = usePos();
   const [settings, setSettings] = useState<ShopSettingsRecord | null>(null);
   const [rules, setRules] = useState<OfferRuleRecord[]>([]);
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
 
   const [printMode, setPrintMode] = useState<"counter" | "sheet4" | "coupons">("counter");
+  const [showAllCoupons, setShowAllCoupons] = useState(false);
 
   const [batchName, setBatchName] = useState("VIP Customer Gift");
   const [discType, setDiscType] = useState<"percent" | "flat">("percent");
@@ -180,6 +181,7 @@ export default function AdminOffersPage() {
   }, [ready, dataRevision, load]);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const isLocalOrigin = origin.includes("localhost") || origin.includes("127.0.0.1");
   const shopQrUrl = `${origin}/?src=shop_qr`;
   const shopName = settings?.shop_name ?? "FreshSip Juice Bar";
   const boardSize = settings?.sticker_board_size ?? 10;
@@ -196,9 +198,10 @@ export default function AdminOffersPage() {
       quantity: Math.min(100, Math.max(1, Number(qty || 1))),
       expiresAtIso,
     });
-    setNotice(`Created ${created.length} one-time QR stickers! Switch to "One-Time Gift Stickers" above to print them.`);
+    setNotice(`Created ${created.length} one-time QR stickers and queued cloud sync!`);
     setPrintMode("coupons");
     await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 
@@ -229,6 +232,11 @@ export default function AdminOffersPage() {
       {notice && (
         <p className="no-print rounded-[10px] bg-pos-primary/10 px-3.5 py-2.5 text-xs font-bold text-pos-primary">
           {notice}
+        </p>
+      )}
+      {isLocalOrigin && (
+        <p className="no-print rounded-[10px] border border-pos-warning/40 bg-pos-warning-bg px-3.5 py-2 text-xs font-semibold text-pos-warning">
+          Tip: You are on <code>localhost</code>. Printed QRs work on this device — deploy or open via your LAN IP so customer phones can scan them.
         </p>
       )}
 
@@ -355,7 +363,11 @@ export default function AdminOffersPage() {
               <button
                 type="button"
                 onClick={async () => {
-                  await getPosLocalDb().offer_rules.update(r.id, { is_active: !r.is_active });
+                  const updated = { ...r, is_active: !r.is_active, updated_at: new Date().toISOString() };
+                  await getPosLocalDb().offer_rules.put(updated);
+                  await enqueueEntitySync("offer_rule", "upsert", updated as unknown as Record<string, unknown>);
+                  await refreshSyncStatus();
+                  void triggerSync();
                   bumpRevision();
                 }}
                 className={[
@@ -445,14 +457,25 @@ export default function AdminOffersPage() {
         </form>
 
         <div className="lg:col-span-2 rounded-[14px] border border-pos-border bg-pos-surface p-4 shadow-sm">
-          <h2 className="text-base font-bold text-pos-ink mb-3">
-            Created Gift Stickers ({coupons.length})
-          </h2>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-pos-ink">
+              Created Gift Stickers ({coupons.length})
+            </h2>
+            {coupons.length > 12 && (
+              <button
+                type="button"
+                onClick={() => setShowAllCoupons((v) => !v)}
+                className="text-xs font-bold text-pos-primary underline"
+              >
+                {showAllCoupons ? "Show recent 12" : `Show all (${coupons.length})`}
+              </button>
+            )}
+          </div>
           {coupons.length === 0 ? (
             <p className="py-8 text-center text-xs text-pos-muted">No gift stickers created yet.</p>
           ) : (
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              {coupons.slice(0, 12).map((cpn) => {
+              {(showAllCoupons ? coupons : coupons.slice(0, 12)).map((cpn) => {
                 const eff =
                   cpn.status === "unused" && loadedAtMs > 0 && new Date(cpn.expires_at).getTime() < loadedAtMs
                     ? "expired"
@@ -486,10 +509,9 @@ export default function AdminOffersPage() {
                       <button
                         type="button"
                         onClick={async () => {
-                          await getPosLocalDb().coupons.update(cpn.id, {
-                            status: "disabled",
-                            updated_at: new Date().toISOString(),
-                          });
+                          await disableCouponLocal(cpn.id);
+                          await refreshSyncStatus();
+                          void triggerSync();
                           bumpRevision();
                         }}
                         className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-pos-danger"

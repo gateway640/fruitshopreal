@@ -7,6 +7,7 @@ import { JuiceVisual } from "@/components/shared/JuiceVisual";
 import { formatInr, rupeesToPaise } from "@/lib/domain/money";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
+import { enqueueEntitySync } from "@/lib/offline/repository";
 import type { MenuItemRecord } from "@/lib/types/domain";
 
 async function resizeImageToDataUrl(file: File): Promise<string> {
@@ -39,7 +40,7 @@ async function resizeImageToDataUrl(file: File): Promise<string> {
 }
 
 export default function AdminMenuPage() {
-  const { ready, dataRevision, bumpRevision } = usePos();
+  const { ready, dataRevision, bumpRevision, refreshSyncStatus, triggerSync } = usePos();
   const [items, setItems] = useState<MenuItemRecord[]>([]);
   const [defaultCatId, setDefaultCatId] = useState<string>("01940000-0000-7000-8000-000000000101");
 
@@ -88,11 +89,14 @@ export default function AdminMenuPage() {
       const existingCat = await db.categories.get(catId);
       if (!existingCat) {
         catId = generateUuidV7();
-        await db.categories.put({ id: catId, name: "Juices", sort_order: 1, is_active: true });
+        const cat = { id: catId, name: "Juices", sort_order: 1, is_active: true };
+        await db.categories.put(cat);
+        await enqueueEntitySync("category", "upsert", cat);
       }
       const itemId = generateUuidV7();
       const pricePaise = rupeesToPaise(Number(newPrice || 0));
-      await db.menu_items.put({
+      const nowIso = new Date().toISOString();
+      const newItem: MenuItemRecord = {
         id: itemId,
         category_id: catId,
         name: newName.trim(),
@@ -105,8 +109,9 @@ export default function AdminMenuPage() {
         is_sold_out: false,
         is_active: true,
         sort_order: items.length + 1,
-      });
-      await db.item_sizes.put({
+        updated_at: nowIso,
+      };
+      const newSize = {
         id: generateUuidV7(),
         menu_item_id: itemId,
         name: "Regular",
@@ -114,10 +119,16 @@ export default function AdminMenuPage() {
         is_default: true,
         sort_order: 1,
         is_active: true,
-      });
+      };
+      await db.menu_items.put(newItem);
+      await db.item_sizes.put(newSize);
+      await enqueueEntitySync("menu_item", "upsert", newItem as unknown as Record<string, unknown>);
+      await enqueueEntitySync("item_size", "upsert", newSize);
       setNewName("");
       setNewPrice("60");
       setNewPhoto(null);
+      await refreshSyncStatus();
+      void triggerSync();
       bumpRevision();
     } finally {
       setSaving(false);
@@ -136,24 +147,39 @@ export default function AdminMenuPage() {
     if (!editing || !editName.trim()) return;
     const db = getPosLocalDb();
     const pricePaise = rupeesToPaise(Number(editPrice || 0));
-    await db.menu_items.update(editing.id, {
+    const nowIso = new Date().toISOString();
+    const updatedItem: MenuItemRecord = {
+      ...editing,
       name: editName.trim(),
       base_price_paise: pricePaise,
       photo_url: editPhoto,
-    });
+      updated_at: nowIso,
+    };
+    await db.menu_items.put(updatedItem);
+    await enqueueEntitySync("menu_item", "upsert", updatedItem as unknown as Record<string, unknown>);
     const defSize = await db.item_sizes.where("menu_item_id").equals(editing.id).first();
     if (defSize) {
-      await db.item_sizes.update(defSize.id, { price_paise: pricePaise });
+      const updatedSize = { ...defSize, price_paise: pricePaise };
+      await db.item_sizes.put(updatedSize);
+      await enqueueEntitySync("item_size", "upsert", updatedSize as unknown as Record<string, unknown>);
     }
     setEditing(null);
+    await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 
   async function toggleSoldOut(item: MenuItemRecord) {
-    await getPosLocalDb().menu_items.update(item.id, {
+    const updated: MenuItemRecord = {
+      ...item,
       is_sold_out: !item.is_sold_out,
       label: !item.is_sold_out ? "sold_out" : item.label === "sold_out" ? null : item.label,
-    });
+      updated_at: new Date().toISOString(),
+    };
+    await getPosLocalDb().menu_items.put(updated);
+    await enqueueEntitySync("menu_item", "upsert", updated as unknown as Record<string, unknown>);
+    await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 

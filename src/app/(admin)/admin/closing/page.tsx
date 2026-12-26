@@ -10,7 +10,7 @@ import { addExpenseLocal, closeDayLocal } from "@/lib/offline/repository";
 import type { DayClosingRecord, ExpenseRecord, PaymentRecord } from "@/lib/types/domain";
 
 export default function AdminClosingPage() {
-  const { ready, dataRevision, bumpRevision, refreshSyncStatus } = usePos();
+  const { ready, dataRevision, bumpRevision, refreshSyncStatus, triggerSync } = usePos();
   const today = getIstDateString();
   const [openingCash, setOpeningCash] = useState("500");
   const [countedCash, setCountedCash] = useState("");
@@ -46,16 +46,21 @@ export default function AdminClosingPage() {
     return () => clearTimeout(t);
   }, [ready, dataRevision, load]);
 
-  const totalSales = payments
-    .filter((p) => p.direction === "in")
+  const cashSales = payments
+    .filter((p) => p.direction === "in" && p.method === "cash")
     .reduce((s, p) => s + p.amount_paise, 0);
-  const totalRefunds = payments
-    .filter((p) => p.direction === "out")
+  const upiSales = payments
+    .filter((p) => p.direction === "in" && p.method === "upi")
     .reduce((s, p) => s + p.amount_paise, 0);
-  const totalExpenses = expenses.reduce((s, e) => s + e.amount_paise, 0);
+  const cashRefunds = payments
+    .filter((p) => p.direction === "out" && p.method === "cash")
+    .reduce((s, p) => s + p.amount_paise, 0);
+  const cashExpenses = expenses
+    .filter((e) => e.method === "cash")
+    .reduce((s, e) => s + e.amount_paise, 0);
 
   const openingPaise = rupeesToPaise(Number(openingCash || 0));
-  const expectedPaise = openingPaise + totalSales - totalRefunds - totalExpenses;
+  const expectedPaise = openingPaise + cashSales - cashRefunds - cashExpenses;
   const countedPaise = countedCash !== "" ? rupeesToPaise(Number(countedCash)) : null;
   const diffPaise = countedPaise !== null ? countedPaise - expectedPaise : null;
   const alreadyClosed = closings.some((c) => c.business_date === today);
@@ -72,6 +77,7 @@ export default function AdminClosingPage() {
     setExpAmt("");
     setExpNote("");
     await refreshSyncStatus();
+    void triggerSync();
     bumpRevision();
   }
 
@@ -88,6 +94,7 @@ export default function AdminClosingPage() {
       });
       setNotice(`Shop closed cleanly for ${today}!`);
       await refreshSyncStatus();
+      void triggerSync();
       bumpRevision();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Could not close day.");
@@ -132,16 +139,20 @@ export default function AdminClosingPage() {
               />
             </label>
             <div className="flex justify-between text-emerald-700">
-              <span>2. Money Made Today (+)</span>
-              <span className="tabular-nums text-sm font-black">{formatInr(totalSales, { showZeroDecimals: true })}</span>
+              <span>2. Cash Sales Today (+)</span>
+              <span className="tabular-nums text-sm font-black">{formatInr(cashSales, { showZeroDecimals: true })}</span>
             </div>
             <div className="flex justify-between text-rose-700">
-              <span>3. Money Spent / Expenses (−)</span>
-              <span className="tabular-nums text-sm font-black">{formatInr(totalExpenses + totalRefunds, { showZeroDecimals: true })}</span>
+              <span>3. Cash Expenses &amp; Refunds (−)</span>
+              <span className="tabular-nums text-sm font-black">{formatInr(cashExpenses + cashRefunds, { showZeroDecimals: true })}</span>
             </div>
             <div className="flex justify-between border-t border-pos-border pt-3 text-base font-black text-pos-ink">
-              <span>Expected in Drawer</span>
+              <span>Expected Cash in Drawer</span>
               <span className="text-xl tabular-nums text-pos-primary">{formatInr(expectedPaise, { showZeroDecimals: true })}</span>
+            </div>
+            <div className="flex justify-between rounded-[8px] border border-sky-200 bg-sky-50 px-3 py-2 text-sky-900">
+              <span>UPI Sales (verify in UPI app)</span>
+              <span className="tabular-nums text-sm font-black">{formatInr(upiSales, { showZeroDecimals: true })}</span>
             </div>
           </div>
 

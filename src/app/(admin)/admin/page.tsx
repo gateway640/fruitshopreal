@@ -1,8 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { QRCodeSVG } from "qrcode.react";
 import {
+  Banknote,
   Gift,
   History,
   Minus,
@@ -11,6 +14,7 @@ import {
   QrCode,
   ReceiptIndianRupee,
   Search,
+  Smartphone,
   Star,
   TicketPercent,
   Trash2,
@@ -32,8 +36,10 @@ import {
   createCustomerLocal,
   enqueueOutboxEvent,
   savePaidBillAtomic,
+  updateBillWhatsappStatusLocal,
   type AppliedDiscountChoice,
 } from "@/lib/offline/repository";
+import { extractQrToken } from "@/lib/offline/saved-coupons";
 import type {
   BillLineRecord,
   BillRecord,
@@ -45,6 +51,7 @@ import type {
   ItemSizeRecord,
   MenuItemRecord,
   OfferRuleRecord,
+  PaymentMethod,
   RewardRecord,
   ShopSettingsRecord,
 } from "@/lib/types/domain";
@@ -74,8 +81,10 @@ function avatarColor(id: string) {
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length]!;
 }
 
-export default function AdminBillingPage() {
-  const { ready, authRequired, triggerSync, dataRevision, bumpRevision, refreshSyncStatus } = usePos();
+function AdminBillingPageInner() {
+  const searchParams = useSearchParams();
+  const initialCustomerParam = searchParams.get("customer");
+  const { ready, isOnline, authRequired, triggerSync, dataRevision, bumpRevision, refreshSyncStatus } = usePos();
 
   const [settings, setSettings] = useState<ShopSettingsRecord | null>(null);
   const [nextBillPreview, setNextBillPreview] = useState("FJ2627-00001");
@@ -84,18 +93,22 @@ export default function AdminBillingPage() {
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [checkIns, setCheckIns] = useState<CheckInRecord[]>([]);
   const [rewards, setRewards] = useState<RewardRecord[]>([]);
+  const [coupons, setCoupons] = useState<CouponRecord[]>([]);
   const [offerRules, setOfferRules] = useState<OfferRuleRecord[]>([]);
   const [heldBills, setHeldBills] = useState<DraftCartRecord[]>([]);
 
   const [menuSearch, setMenuSearch] = useState("");
   const [custSearch, setCustSearch] = useState("");
 
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(initialCustomerParam);
   const [selectedCheckInId, setSelectedCheckInId] = useState<string | null>(null);
   const [cartLines, setCartLines] = useState<CartLine[]>([]);
   const [appliedCoupon, setAppliedCoupon] = useState<CouponRecord | null>(null);
   const [discountOverrideKey, setDiscountOverrideKey] = useState<string>("auto");
-  const [couponError, setCouponError] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [showUpiQr, setShowUpiQr] = useState(false);
 
   // Modals
   const [scannerMode, setScannerMode] = useState<"card" | "coupon" | null>(null);
@@ -112,22 +125,24 @@ export default function AdminBillingPage() {
     stickerCount: number | null;
     waUrl: string | null;
   } | null>(null);
+  const draftRestoredRef = useRef(false);
 
   const loadData = useCallback(async () => {
     const db = getPosLocalDb();
-    const [s, mItems, mSizes, custs, checks, rews, rules, drafts] = await Promise.all([
+    const bDate = getIstDateString();
+    const [s, mItems, mSizes, custs, checks, rews, cpns, rules, drafts, todayBills] = await Promise.all([
       db.shop_settings.get(1),
       db.menu_items.toArray(),
       db.item_sizes.toArray(),
       db.customers.toArray(),
       db.check_ins.toArray(),
       db.rewards.toArray(),
+      db.coupons.toArray(),
       db.offer_rules.toArray(),
       db.draft_carts.toArray(),
+      db.bills.where("business_date").equals(bDate).toArray(),
     ]);
 
-    const bDate = getIstDateString();
-    const todayBills = await db.bills.where("business_date").equals(bDate).toArray();
     const paidToday = todayBills.filter((b) => b.status === "paid");
     setTodaySummary({
       totalPaise: paidToday.reduce((sum, b) => sum + b.total_paise, 0),
@@ -147,6 +162,7 @@ export default function AdminBillingPage() {
       setNextBillPreview(next.billNumber);
     }
 
+    const nowMs = Date.now();
     setItems(mItems.filter((i) => i.is_active).sort((a, b) => a.sort_order - b.sort_order));
     setSizes(mSizes.filter((sz) => sz.is_active).sort((a, b) => a.sort_order - b.sort_order));
     setCustomers(
@@ -160,24 +176,35 @@ export default function AdminBillingPage() {
     );
     setCheckIns(
       checks
-        .filter((ci) => ci.status === "waiting" && new Date(ci.expires_at).getTime() > Date.now())
+        .filter((ci) => ci.status === "waiting" && new Date(ci.expires_at).getTime() > nowMs)
         .sort((a, b) => new Date(b.checked_in_at).getTime() - new Date(a.checked_in_at).getTime())
     );
     setRewards(rews);
+    setCoupons(cpns);
     setOfferRules(rules);
-    setLoadedAtMs(Date.now());
+    setLoadedAtMs(nowMs);
 
-    const active = drafts.find((d) => d.id === ACTIVE_DRAFT_ID);
-    if (active) {
-      try {
-        const parsedLines = JSON.parse(active.items_json) as CartLine[];
-        if (parsedLines.length > 0) {
-          setCartLines((prev) => (prev.length === 0 ? parsedLines : prev));
-          setSelectedCustomerId((prev) => prev ?? active.customer_id);
-          setSelectedCheckInId((prev) => prev ?? active.check_in_id);
+    if (!draftRestoredRef.current) {
+      draftRestoredRef.current = true;
+      const active = drafts.find((d) => d.id === ACTIVE_DRAFT_ID);
+      if (active) {
+        try {
+          const parsedLines = JSON.parse(active.items_json) as CartLine[];
+          if (parsedLines.length > 0 || active.coupon_id) {
+            setCartLines(parsedLines);
+            setSelectedCustomerId((prev) => prev ?? active.customer_id);
+            setSelectedCheckInId((prev) => prev ?? active.check_in_id);
+            if (active.selected_discount_override_json) {
+              setDiscountOverrideKey(active.selected_discount_override_json);
+            }
+            if (active.coupon_id) {
+              const foundCoupon = cpns.find((c) => c.id === active.coupon_id && c.status === "unused");
+              if (foundCoupon) setAppliedCoupon(foundCoupon);
+            }
+          }
+        } catch {
+          // ignore corrupt draft
         }
-      } catch {
-        // ignore corrupt draft
       }
     }
     setHeldBills(drafts.filter((d) => d.id !== ACTIVE_DRAFT_ID));
@@ -191,11 +218,11 @@ export default function AdminBillingPage() {
     return () => clearTimeout(t);
   }, [ready, dataRevision, loadData]);
 
-  // Persist active cart crash-safely on every edit
+  // Persist active cart crash-safely on every edit (including attached coupon even before items are added)
   useEffect(() => {
     if (!ready) return;
     const db = getPosLocalDb();
-    if (cartLines.length === 0) {
+    if (cartLines.length === 0 && !appliedCoupon) {
       db.draft_carts.delete(ACTIVE_DRAFT_ID).catch(() => {});
       return;
     }
@@ -221,8 +248,27 @@ export default function AdminBillingPage() {
   );
 
   const customerRewards = useMemo(
-    () => rewards.filter((r) => r.customer_id === selectedCustomerId && r.status === "ready"),
-    [rewards, selectedCustomerId]
+    () =>
+      rewards.filter(
+        (r) =>
+          r.customer_id === selectedCustomerId &&
+          r.status === "ready" &&
+          (loadedAtMs === 0 || new Date(r.expires_at).getTime() >= loadedAtMs)
+      ),
+    [rewards, selectedCustomerId, loadedAtMs]
+  );
+
+  const customerClaimedCoupons = useMemo(
+    () =>
+      selectedCustomerId
+        ? coupons.filter(
+            (c) =>
+              c.claimed_by_customer_id === selectedCustomerId &&
+              c.status === "unused" &&
+              (loadedAtMs === 0 || new Date(c.expires_at).getTime() >= loadedAtMs)
+          )
+        : [],
+    [coupons, selectedCustomerId, loadedAtMs]
   );
 
   const filteredItems = useMemo(() => {
@@ -388,12 +434,18 @@ export default function AdminBillingPage() {
       setSelectedCustomerId(draft.customer_id);
       setSelectedCheckInId(draft.check_in_id);
       setDiscountOverrideKey(draft.selected_discount_override_json || "auto");
+      if (draft.coupon_id) {
+        const coupon = await db.coupons.get(draft.coupon_id);
+        setAppliedCoupon(coupon && coupon.status === "unused" ? coupon : null);
+      } else {
+        setAppliedCoupon(null);
+      }
     } catch {
       // ignore
     }
     await db.draft_carts.delete(draft.id);
     setShowHeldDrawer(false);
-    loadData();
+    void loadData();
   }
 
   function clearCart() {
@@ -401,7 +453,8 @@ export default function AdminBillingPage() {
     setSelectedCustomerId(null);
     setSelectedCheckInId(null);
     setAppliedCoupon(null);
-    setCouponError(null);
+    setErrorMsg(null);
+    setNoticeMsg(null);
     setDiscountOverrideKey("auto");
     getPosLocalDb().draft_carts.delete(ACTIVE_DRAFT_ID).catch(() => {});
   }
@@ -414,37 +467,70 @@ export default function AdminBillingPage() {
       await enqueueOutboxEvent(db, "check_in", "update", { id, status: "dismissed", resolved_at: resolvedAt });
     });
     await refreshSyncStatus();
-    loadData();
+    void triggerSync();
+    void loadData();
   }
 
   async function handleScanResult(raw: string) {
     const db = getPosLocalDb();
-    const token = raw.includes("/c/") ? raw.split("/c/").pop()?.split("?")[0] ?? raw : raw;
+    const token = extractQrToken(raw);
+    setScannerMode(null);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    if (!token) {
+      setErrorMsg("Could not read a valid QR token.");
+      return;
+    }
+
     if (scannerMode === "card") {
       const card = await db.customer_cards.where("qr_token").equals(token).first();
       if (!card || card.status !== "active") {
-        setCouponError(card ? "This card is blocked or replaced." : "QR card not found.");
+        setErrorMsg(card ? "This card is blocked or replaced." : "QR card not found.");
       } else {
         setSelectedCustomerId(card.customer_id);
-        setCouponError(null);
+        setNoticeMsg("Customer selected from QR card.");
       }
-    } else if (scannerMode === "coupon") {
-      const coupon = await db.coupons.where("token").equals(token).first();
+      return;
+    }
+
+    if (scannerMode === "coupon") {
+      let coupon = await db.coupons.where("token").equals(token).first();
+      if (!coupon && isOnline && !authRequired) {
+        try {
+          const res = await fetch(`/api/pos/coupons/lookup?token=${encodeURIComponent(token)}`, {
+            cache: "no-store",
+          });
+          if (res.ok) {
+            const json = (await res.json()) as { coupon?: CouponRecord };
+            if (json.coupon) {
+              await db.coupons.put(json.coupon);
+              coupon = json.coupon;
+            }
+          }
+        } catch {
+          // fall through to not found message
+        }
+      }
+
       if (!coupon) {
-        setCouponError("Coupon code not found.");
+        setErrorMsg("Coupon code not found. Check that it was created & synced.");
       } else if (coupon.status === "used") {
         const dt = coupon.used_at ? new Date(coupon.used_at).toLocaleDateString("en-IN") : "";
-        setCouponError(`Already used${dt ? ` on ${dt}` : ""}.`);
+        setErrorMsg(`Already used${dt ? ` on ${dt}` : ""}.`);
       } else if (coupon.status === "disabled") {
-        setCouponError("This coupon has been disabled.");
+        setErrorMsg("This coupon has been disabled.");
       } else if (new Date(coupon.expires_at).getTime() < Date.now()) {
-        setCouponError("This coupon has expired.");
+        setErrorMsg("This coupon has expired.");
       } else {
         setAppliedCoupon(coupon);
-        setCouponError(null);
+        setDiscountOverrideKey(`coupon:${coupon.id}`);
+        const valueLabel =
+          coupon.discount_type === "percent"
+            ? `${coupon.discount_value / 100}% off`
+            : `${formatInr(coupon.discount_value)} off`;
+        setNoticeMsg(`Attached "${coupon.label}" (${valueLabel}) to this bill!`);
       }
     }
-    setScannerMode(null);
   }
 
   async function handleQuickAddCustomer(e: React.FormEvent) {
@@ -454,25 +540,27 @@ export default function AdminBillingPage() {
         name: newCustName,
         phone: newCustPhone.trim(),
         channel: "keypad",
-        consentOffers: true,
+        consentOffers: false,
         issueCard: false,
       });
       setSelectedCustomerId(customer.id);
       setNewCustName("");
       setNewCustPhone("");
       setShowAddCustomer(false);
+      setErrorMsg(null);
+      setNoticeMsg(`Added & selected ${customer.name}.`);
       await refreshSyncStatus();
       void triggerSync();
       await loadData();
     } catch (err) {
-      setCouponError(err instanceof Error ? err.message : "Could not add customer.");
+      setErrorMsg(err instanceof Error ? err.message : "Could not add customer.");
     }
   }
 
-  async function handleGenerateBill() {
-    if (cartLines.length === 0 || paying) return;
+  async function finalizeBill(method: PaymentMethod, upiRefNote: string | null) {
     setPaying(true);
-    setCouponError(null);
+    setErrorMsg(null);
+    setNoticeMsg(null);
     try {
       const discountChoice: AppliedDiscountChoice | null = activeDiscount
         ? {
@@ -488,9 +576,9 @@ export default function AdminBillingPage() {
         customerId: selectedCustomerId,
         checkInId: selectedCheckInId,
         discount: discountChoice,
-        paymentMethod: "cash",
-        cashReceivedPaise: taxSummary.totalPaise,
-        upiRefNote: null,
+        paymentMethod: method,
+        cashReceivedPaise: method === "cash" ? taxSummary.totalPaise : null,
+        upiRefNote,
         activeDraftId: ACTIVE_DRAFT_ID,
       });
 
@@ -522,37 +610,62 @@ export default function AdminBillingPage() {
         boardSize: settings?.sticker_board_size ?? 10,
       });
 
-      const waUrl = buildWhatsAppUrl(result.bill.customer_phone_snapshot, billText);
-
       setLastResult({
         bill: result.bill,
         lines: result.lines,
         stickerCount: updatedCustomer?.current_stickers ?? null,
-        waUrl,
+        waUrl: buildWhatsAppUrl(result.bill.customer_phone_snapshot, billText),
       });
       setCartLines([]);
       setSelectedCustomerId(null);
       setSelectedCheckInId(null);
       setAppliedCoupon(null);
       setDiscountOverrideKey("auto");
+      setPaymentMethod("cash");
       await refreshSyncStatus();
       void triggerSync();
       bumpRevision();
     } catch (err) {
-      setCouponError(err instanceof Error ? err.message : "Failed to save bill.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save bill.");
     } finally {
       setPaying(false);
     }
   }
 
+  async function handleGenerateBill() {
+    if (cartLines.length === 0 || paying) return;
+    if (paymentMethod === "upi" && settings?.upi_id && !showUpiQr) {
+      setShowUpiQr(true);
+      return;
+    }
+    setShowUpiQr(false);
+    await finalizeBill(paymentMethod, paymentMethod === "upi" ? "UPI confirmed" : null);
+  }
+
   async function markWaOpened(billId: string) {
-    await getPosLocalDb().bills.update(billId, {
-      whatsapp_status: "opened",
-      whatsapp_opened_at: new Date().toISOString(),
-    });
+    await updateBillWhatsappStatusLocal(billId, "opened");
+    await refreshSyncStatus();
+    void triggerSync();
   }
 
   const arrivedWithCust = checkIns.filter((ci) => customers.some((c) => c.id === ci.customer_id));
+  const arrivedCustomerIds = useMemo(
+    () => new Set(arrivedWithCust.map((ci) => ci.customer_id)),
+    [arrivedWithCust]
+  );
+  const nonArrivedCustomers = useMemo(
+    () =>
+      custSearch.trim()
+        ? filteredCustomers
+        : filteredCustomers.filter((c) => !arrivedCustomerIds.has(c.id)),
+    [custSearch, filteredCustomers, arrivedCustomerIds]
+  );
+  const upiPayUri =
+    settings?.upi_id && taxSummary.totalPaise > 0
+      ? `upi://pay?pa=${encodeURIComponent(settings.upi_id)}&pn=${encodeURIComponent(
+          settings.upi_payee_name || settings.shop_name
+        )}&am=${(taxSummary.totalPaise / 100).toFixed(2)}&cu=INR`
+      : null;
 
   return (
     <main className="flex h-full min-h-0 flex-1 flex-col">
@@ -585,17 +698,25 @@ export default function AdminBillingPage() {
         </Link>
       </header>
 
-      {couponError && (
+      {errorMsg && (
         <div className="no-print flex items-center justify-between bg-pos-danger-bg px-4 py-2 text-xs font-semibold text-pos-danger">
-          <span>{couponError}</span>
-          <button type="button" onClick={() => setCouponError(null)} aria-label="Dismiss alert">
+          <span>{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+      {noticeMsg && (
+        <div className="no-print flex items-center justify-between bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800">
+          <span>{noticeMsg}</span>
+          <button type="button" onClick={() => setNoticeMsg(null)} aria-label="Dismiss notice">
             <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
       {/* 3-Column Landscape Grid */}
-      <div className="no-print grid min-h-0 flex-1 grid-cols-[24%_46%_30%]">
+      <div className="no-print grid min-h-0 flex-1 grid-cols-[24%_46%_30%] max-h-[calc(100dvh-52px)]">
         {/* LEFT: Customer Picker (Arrived + All Registered Customers) */}
         <section
           aria-label="Select Customer"
@@ -608,7 +729,7 @@ export default function AdminBillingPage() {
                 type="search"
                 value={custSearch}
                 onChange={(e) => setCustSearch(e.target.value)}
-                placeholder="Search name or phone..."
+                placeholder="Search..."
                 aria-label="Search customer"
                 className="h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg pr-2 pl-9 text-xs font-medium text-pos-ink"
               />
@@ -675,7 +796,12 @@ export default function AdminBillingPage() {
                   {arrivedWithCust.map((ci) => {
                     const cust = customers.find((c) => c.id === ci.customer_id);
                     if (!cust) return null;
-                    const rewCount = rewards.filter((r) => r.customer_id === cust.id && r.status === "ready").length;
+                    const rewCount = rewards.filter(
+                      (r) =>
+                        r.customer_id === cust.id &&
+                        r.status === "ready" &&
+                        (loadedAtMs === 0 || new Date(r.expires_at).getTime() >= loadedAtMs)
+                    ).length;
                     const waitedMin =
                       loadedAtMs > 0
                         ? Math.max(0, Math.floor((loadedAtMs - new Date(ci.checked_in_at).getTime()) / 60000))
@@ -733,22 +859,31 @@ export default function AdminBillingPage() {
               </div>
             )}
 
-            {/* All Registered / Searchable Customers */}
+            {/* All Registered / Searchable Customers (deduplicated against Arrived Now) */}
             <div>
               <p className="mb-1.5 px-1 text-[11px] font-bold uppercase tracking-wide text-pos-muted">
                 {custSearch.trim()
-                  ? `Matches (${filteredCustomers.length})`
-                  : `Registered Customers (${customers.length})`}
+                  ? `Matches (${nonArrivedCustomers.length})`
+                  : `Registered Customers (${nonArrivedCustomers.length})`}
               </p>
-              {filteredCustomers.length === 0 ? (
+              {nonArrivedCustomers.length === 0 ? (
                 <p className="rounded-[10px] border border-dashed border-pos-border p-4 text-center text-xs text-pos-muted">
-                  No customers found
+                  {custSearch.trim()
+                    ? "No customers found"
+                    : customers.length === 0
+                      ? "No customers yet"
+                      : "All customers are in Arrived Now"}
                 </p>
               ) : (
                 <ul className="space-y-1.5">
-                  {filteredCustomers.slice(0, 40).map((c) => {
+                  {nonArrivedCustomers.slice(0, 40).map((c) => {
                     const isPicked = selectedCustomerId === c.id;
-                    const rewCount = rewards.filter((r) => r.customer_id === c.id && r.status === "ready").length;
+                    const rewCount = rewards.filter(
+                      (r) =>
+                        r.customer_id === c.id &&
+                        r.status === "ready" &&
+                        (loadedAtMs === 0 || new Date(r.expires_at).getTime() >= loadedAtMs)
+                    ).length;
                     return (
                       <li key={c.id}>
                         <button
@@ -882,7 +1017,68 @@ export default function AdminBillingPage() {
             </button>
           </div>
 
-          <ul className="flex flex-1 flex-col gap-2 overflow-y-auto py-1">
+          {/* Attached Coupon Banner (always visible even before items are tapped!) */}
+          {appliedCoupon && (
+            <div className="mb-2 flex items-start justify-between gap-2 rounded-[10px] border border-amber-300 bg-amber-50 px-3 py-2 text-xs">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1 font-extrabold text-amber-900">
+                  <TicketPercent className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span className="truncate">{appliedCoupon.label}</span>
+                  <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-black text-amber-900">
+                    {appliedCoupon.discount_type === "percent"
+                      ? `${appliedCoupon.discount_value / 100}% OFF`
+                      : `${formatInr(appliedCoupon.discount_value)} OFF`}
+                  </span>
+                </p>
+                <p className="mt-0.5 text-[11px] font-semibold text-amber-800">
+                  {subtotalPaise === 0
+                    ? "Tap juices to apply this gift sticker"
+                    : subtotalPaise < appliedCoupon.min_bill_paise
+                      ? `Add ${formatInr(appliedCoupon.min_bill_paise - subtotalPaise)} more to unlock`
+                      : "Applied to this bill"}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Remove coupon"
+                onClick={() => {
+                  setAppliedCoupon(null);
+                  setDiscountOverrideKey("auto");
+                }}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-amber-800 hover:bg-amber-200/70"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Selected customer's claimed VIP gift stickers (1-tap apply) */}
+          {!appliedCoupon && customerClaimedCoupons.length > 0 && (
+            <div className="mb-2 space-y-1">
+              {customerClaimedCoupons.map((cpn) => (
+                <button
+                  key={cpn.id}
+                  type="button"
+                  onClick={() => {
+                    setAppliedCoupon(cpn);
+                    setDiscountOverrideKey(`coupon:${cpn.id}`);
+                    setNoticeMsg(`Attached "${cpn.label}" to this bill!`);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-[10px] border border-dashed border-amber-400 bg-amber-50/70 px-3 py-1.5 text-left text-xs font-bold text-amber-900 hover:bg-amber-100"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Gift className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span className="truncate">{cpn.label}</span>
+                  </span>
+                  <span className="shrink-0 rounded bg-amber-500 px-2 py-0.5 text-[10px] font-black text-white">
+                    Apply {cpn.discount_type === "percent" ? `${cpn.discount_value / 100}%` : formatInr(cpn.discount_value)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <ul className="flex min-h-[120px] flex-1 flex-col gap-2 overflow-y-auto py-1">
             {cartLines.length === 0 ? (
               <li className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-xs text-pos-muted">
                 <span>Tap any juice photo to add to bill</span>
@@ -979,18 +1175,47 @@ export default function AdminBillingPage() {
           <div className="mt-2.5 grid grid-cols-2 gap-2">
             <button
               type="button"
-              disabled={cartLines.length === 0}
+              onClick={() => setPaymentMethod("cash")}
+              className={[
+                "flex min-h-[40px] items-center justify-center gap-1.5 rounded-[10px] border text-xs font-bold transition",
+                paymentMethod === "cash"
+                  ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
+                  : "border-pos-border bg-pos-bg text-pos-muted",
+              ].join(" ")}
+            >
+              <Banknote className="h-4 w-4" />
+              Cash
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaymentMethod("upi")}
+              className={[
+                "flex min-h-[40px] items-center justify-center gap-1.5 rounded-[10px] border text-xs font-bold transition",
+                paymentMethod === "upi"
+                  ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
+                  : "border-pos-border bg-pos-bg text-pos-muted",
+              ].join(" ")}
+            >
+              <Smartphone className="h-4 w-4" />
+              UPI
+            </button>
+          </div>
+
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={cartLines.length === 0 && !appliedCoupon}
               onClick={handleHoldBill}
-              className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-[10px] border border-pos-border bg-pos-bg text-xs font-bold text-pos-ink disabled:opacity-50"
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[10px] border border-pos-border bg-pos-bg text-xs font-bold text-pos-ink disabled:opacity-50"
             >
               <PauseCircle className="h-4 w-4" />
               Hold
             </button>
             <button
               type="button"
-              disabled={cartLines.length === 0}
+              disabled={cartLines.length === 0 && !appliedCoupon}
               onClick={clearCart}
-              className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-[10px] border border-pos-danger/30 bg-pos-danger-bg text-xs font-bold text-pos-danger disabled:opacity-50"
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[10px] border border-pos-danger/30 bg-pos-danger-bg text-xs font-bold text-pos-danger disabled:opacity-50"
             >
               <Trash2 className="h-4 w-4" />
               Clear
@@ -1004,7 +1229,9 @@ export default function AdminBillingPage() {
             className="mt-2 flex min-h-[54px] w-full items-center justify-center gap-2 rounded-[12px] bg-pos-primary px-4 text-base font-extrabold text-white shadow-sm hover:bg-pos-primary-hover disabled:opacity-50"
           >
             <ReceiptIndianRupee className="h-5 w-5" />
-            {paying ? "Making Bill..." : `Make Bill · ${formatInr(taxSummary.totalPaise)}`}
+            {paying
+              ? "Making Bill..."
+              : `Pay ${paymentMethod.toUpperCase()} · ${formatInr(taxSummary.totalPaise)}`}
           </button>
         </section>
       </div>
@@ -1111,6 +1338,50 @@ export default function AdminBillingPage() {
           onClose={() => setScannerMode(null)}
         />
       )}
+
+      {showUpiQr && upiPayUri && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-pos-ink/60 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-xs rounded-[14px] border border-pos-border bg-pos-surface p-5 text-center shadow-2xl">
+            <h2 className="text-base font-extrabold text-pos-ink">Scan UPI to Pay</h2>
+            <p className="mt-1 text-2xl font-black text-pos-primary tabular-nums">
+              {formatInr(taxSummary.totalPaise, { showZeroDecimals: true })}
+            </p>
+            <div className="mx-auto my-3 w-fit rounded-[12px] border border-pos-border bg-white p-3">
+              <QRCodeSVG value={upiPayUri} size={180} />
+            </div>
+            <p className="text-[11px] font-semibold text-pos-muted">
+              Check your own UPI app before confirming receipt.
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setShowUpiQr(false)}
+                className="h-11 rounded-[10px] border border-pos-border text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUpiQr(false);
+                  void finalizeBill("upi", "UPI confirmed");
+                }}
+                className="h-11 rounded-[10px] bg-pos-primary text-xs font-extrabold text-white"
+              >
+                UPI Received
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
+  );
+}
+
+export default function AdminBillingPage() {
+  return (
+    <Suspense fallback={<main className="p-6 text-xs text-pos-muted">Loading billing screen...</main>}>
+      <AdminBillingPageInner />
+    </Suspense>
   );
 }

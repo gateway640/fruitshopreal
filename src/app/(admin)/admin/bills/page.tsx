@@ -8,14 +8,15 @@ import { usePos } from "@/components/admin/PosProvider";
 import { formatInr } from "@/lib/domain/money";
 import { buildWhatsAppBillText, buildWhatsAppUrl } from "@/lib/domain/whatsapp";
 import { getPosLocalDb } from "@/lib/offline/db";
-import { cancelBillAtomic } from "@/lib/offline/repository";
-import type { BillLineRecord, BillRecord, ShopSettingsRecord } from "@/lib/types/domain";
+import { cancelBillAtomic, updateBillWhatsappStatusLocal } from "@/lib/offline/repository";
+import type { BillLineRecord, BillRecord, CustomerRecord, ShopSettingsRecord } from "@/lib/types/domain";
 
 export default function AdminBillsPage() {
-  const { ready, dataRevision, bumpRevision, refreshSyncStatus } = usePos();
+  const { ready, dataRevision, bumpRevision, refreshSyncStatus, triggerSync } = usePos();
   const [settings, setSettings] = useState<ShopSettingsRecord | null>(null);
   const [bills, setBills] = useState<BillRecord[]>([]);
   const [lines, setLines] = useState<BillLineRecord[]>([]);
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "wa_pending" | "cancelled">("all");
   const [inspectBill, setInspectBill] = useState<BillRecord | null>(null);
@@ -26,14 +27,16 @@ export default function AdminBillsPage() {
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
-    const [s, b, l] = await Promise.all([
+    const [s, b, l, c] = await Promise.all([
       db.shop_settings.get(1),
       db.bills.orderBy("paid_at").reverse().toArray(),
       db.bill_lines.toArray(),
+      db.customers.toArray(),
     ]);
     setSettings(s ?? null);
     setBills(b);
     setLines(l);
+    setCustomers(c);
   }, []);
 
   useEffect(() => {
@@ -61,6 +64,7 @@ export default function AdminBillsPage() {
 
   function getWaHref(bill: BillRecord) {
     const billLines = lines.filter((l) => l.bill_id === bill.id);
+    const cust = bill.customer_id ? customers.find((c) => c.id === bill.customer_id) : undefined;
     const text = buildWhatsAppBillText({
       shopName: bill.shop_name_snapshot,
       gstin: bill.shop_gstin_snapshot,
@@ -81,6 +85,7 @@ export default function AdminBillsPage() {
       sgstPaise: bill.sgst_paise,
       roundOffPaise: bill.round_off_paise,
       totalPaise: bill.total_paise,
+      stickerCount: cust ? cust.current_stickers : null,
       boardSize: settings?.sticker_board_size ?? 10,
     });
     return buildWhatsAppUrl(bill.customer_phone_snapshot, text);
@@ -104,6 +109,7 @@ export default function AdminBillsPage() {
       setCancelReason("");
       setJuiceMade(false);
       await refreshSyncStatus();
+      void triggerSync();
       bumpRevision();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Cancel failed.");
@@ -219,8 +225,10 @@ export default function AdminBillsPage() {
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={async () => {
-                              await getPosLocalDb().bills.update(b.id, { whatsapp_status: "opened", whatsapp_opened_at: new Date().toISOString() });
-                              load();
+                              await updateBillWhatsappStatusLocal(b.id, "opened");
+                              await refreshSyncStatus();
+                              void triggerSync();
+                              void load();
                             }}
                             className="inline-flex h-9 items-center gap-1 rounded-[8px] border border-pos-primary/30 bg-pos-primary/10 px-2.5 font-semibold text-pos-primary"
                           >
@@ -254,13 +262,17 @@ export default function AdminBillsPage() {
           bill={inspectBill}
           lines={lines.filter((l) => l.bill_id === inspectBill.id)}
           settings={settings}
+          stickerCount={
+            inspectBill.customer_id
+              ? customers.find((c) => c.id === inspectBill.customer_id)?.current_stickers ?? null
+              : null
+          }
           waUrl={inspectBill.status === "paid" ? getWaHref(inspectBill) : null}
           onMarkWaOpened={async () => {
-            await getPosLocalDb().bills.update(inspectBill.id, {
-              whatsapp_status: "opened",
-              whatsapp_opened_at: new Date().toISOString(),
-            });
-            load();
+            await updateBillWhatsappStatusLocal(inspectBill.id, "opened");
+            await refreshSyncStatus();
+            void triggerSync();
+            void load();
           }}
           onClose={() => setInspectBill(null)}
           closeLabel="Close"
