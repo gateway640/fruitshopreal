@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+@theme inline {
+  /* Customer Web (playful, game-like) */
+  --color-mango: #FFB300;
+  --color-mango-dark: #D98E00;
+  --color-watermelon: #FF4D6D;
+  --color-watermelon-dark: #D92B4D;
+  --color-lime: #7CC243;
+  --color-lime-dark: #589627;
+  --color-grape: #5B2A86;
+  --color-grape-dark: #411B63;
+  --color-cream: #FFF8EC;
+  --color-cream-soft: #FFF1D6;
+  --color-berry-ink: #2B1B3D;
+
+  /* Admin POS (clean, professional) */
+  --color-pos-bg: #F6F7F9;
+  --color-pos-surface: #FFFFFF;
+  --color-pos-ink: #1A1D23;
+  --color-pos-muted: #667085;
+  --color-pos-border: #E2E6EC;
+  --color-pos-primary: #1E8E5A;
+  --color-pos-primary-hover: #177248;
+  --color-pos-warning: #B7791F;
+  --color-pos-warning-bg: #FEF7E6;
+  --color-pos-danger: #C53030;
+  --color-pos-danger-bg: #FDECEC;
+
+  /* Typography */
+  --font-display: var(--font-baloo-2), "Baloo 2", system-ui, sans-serif;
+  --font-body: var(--font-nunito), "Nunito", system-ui, sans-serif;
+  --font-pos: var(--font-inter), "Inter", system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Chunky pressable button utilities for Customer Web */
+.btn-chunky {
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-chunky-mango {
+  background-color: #FFB300;
+  color: #2B1B3D;
+  box-shadow: 0 5px 0 #C98200, 0 10px 20px -8px rgba(43, 27, 61, 0.25);
+}
+.btn-chunky-mango:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 #C98200;
+}
+
+.btn-chunky-watermelon {
+  background-color: #FF4D6D;
+  color: #FFFFFF;
+  box-shadow: 0 5px 0 #C92847, 0 10px 20px -8px rgba(255, 77, 109, 0.45);
+}
+.btn-chunky-watermelon:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 #C92847;
+}
+
+.btn-chunky-lime {
+  background-color: #7CC243;
+  color: #1F340B;
+  box-shadow: 0 5px 0 #538F22, 0 10px 20px -8px rgba(124, 194, 67, 0.4);
+}
+.btn-chunky-lime:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 #538F22;
+}
+
+.btn-chunky-grape {
+  background-color: #5B2A86;
+  color: #FFFFFF;
+  box-shadow: 0 5px 0 #3D185D, 0 10px 20px -8px rgba(91, 42, 134, 0.45);
+}
+.btn-chunky-grape:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 #3D185D;
+}
+
+.customer-card {
+  background-color: #FFFFFF;
+  border-radius: 24px;
+  box-shadow: 0 8px 24px -10px rgba(43, 27, 61, 0.14), 0 2px 0 rgba(43, 27, 61, 0.05);
+}
+
+.ticket-notch {
+  position: relative;
+}
+.ticket-notch::before,
+.ticket-notch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: #FFF8EC;
+  transform: translateY(-50%);
+}
+.ticket-notch::before {
+  left: -9px;
+}
+.ticket-notch::after {
+  right: -9px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-chunky {
+    transition: none;
+  }
+  .btn-chunky:active {
+    transform: none;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-root {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}

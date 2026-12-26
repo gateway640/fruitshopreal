@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="FreshSip Icon">
+  <rect width="192" height="192" rx="40" fill="#FFB300"/>
+  <circle cx="96" cy="106" r="56" fill="#FF4D6D"/>
+  <path d="M96 52c2-20 18-32 36-30-6 20-18 32-36 30Z" fill="#7CC243"/>
+  <path d="M96 52c-2-16-14-24-28-22 4 16 14 24 28 22Z" fill="#1E8E5A"/>
+  <ellipse cx="78" cy="88" rx="12" ry="18" transform="rotate(-24 78 88)" fill="#FFF8EC" opacity="0.45"/>
+</svg>

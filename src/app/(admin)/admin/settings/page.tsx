@@ -1,0 +1,240 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Check, Download, Lock, LogIn, Star, Store } from "lucide-react";
+import { usePos } from "@/components/admin/PosProvider";
+import { rupeesToPaise } from "@/lib/domain/money";
+import { hashAdminPinOffline } from "@/lib/offline/crypto-local";
+import { getPosLocalDb } from "@/lib/offline/db";
+import { exportLocalBackupJson } from "@/lib/offline/sync-engine";
+import type { ShopSettingsRecord } from "@/lib/types/domain";
+
+export default function AdminSettingsPage() {
+  const { ready, authRequired, refreshPinStatus, bumpRevision } = usePos();
+  const [form, setForm] = useState<ShopSettingsRecord | null>(null);
+  const [newPin, setNewPin] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!ready) return;
+    getPosLocalDb()
+      .shop_settings.get(1)
+      .then((s) => {
+        if (s) setForm(s);
+      });
+  }, [ready]);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form) return;
+    await getPosLocalDb().shop_settings.put({ ...form, updated_at: new Date().toISOString() });
+    setNotice("Shop settings saved!");
+    bumpRevision();
+  }
+
+  async function handleSetPin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!/^\d{4,6}$/.test(newPin)) {
+      setNotice("Enter a 4 to 6 digit number PIN.");
+      return;
+    }
+    const hash = await hashAdminPinOffline(newPin);
+    await getPosLocalDb().sync_meta.put({ key: "admin_pin_hash", value: hash });
+    setNewPin("");
+    await refreshPinStatus();
+    setNotice("Shop lock PIN updated!");
+  }
+
+  async function handleBackup() {
+    const json = await exportLocalBackupJson();
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `freshsip-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (!form) return <main className="p-5 text-xs text-pos-muted">Loading settings...</main>;
+
+  return (
+    <main className="p-4 sm:p-5 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-extrabold text-pos-ink">Shop Settings</h1>
+          <p className="text-xs text-pos-muted">Update your shop name, UPI ID, and stamp card rules.</p>
+        </div>
+        <div className="flex gap-2">
+          {authRequired && (
+            <Link
+              href="/admin/login"
+              className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-pos-ink px-3.5 text-xs font-bold text-white"
+            >
+              <LogIn className="h-4 w-4" /> Owner Sign In
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={handleBackup}
+            className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-pos-border bg-pos-surface px-3.5 text-xs font-bold"
+          >
+            <Download className="h-4 w-4" /> Download Backup
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <p className="rounded-[10px] bg-pos-primary/10 px-3.5 py-2.5 text-xs font-bold text-pos-primary">
+          {notice}
+        </p>
+      )}
+
+      <form onSubmit={handleSave} className="space-y-4">
+        {/* Card 1: Shop Details */}
+        <section className="rounded-[14px] border border-pos-border bg-pos-surface p-5 shadow-sm">
+          <h2 className="flex items-center gap-2 text-base font-extrabold text-pos-ink mb-3">
+            <Store className="h-5 w-5 text-pos-primary" />
+            Shop Details &amp; Payment
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+            <label className="font-bold">
+              Shop Name
+              <input
+                value={form.shop_name}
+                onChange={(e) => setForm({ ...form, shop_name: e.target.value })}
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-sm font-medium"
+              />
+            </label>
+            <label className="font-bold">
+              Shop Tagline
+              <input
+                value={form.tagline ?? ""}
+                onChange={(e) => setForm({ ...form, tagline: e.target.value })}
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-sm"
+              />
+            </label>
+            <label className="font-bold">
+              Shop Phone / WhatsApp
+              <input
+                placeholder="919876543210"
+                value={form.whatsapp_phone ?? ""}
+                onChange={(e) => setForm({ ...form, whatsapp_phone: e.target.value })}
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-sm tabular-nums"
+              />
+            </label>
+            <label className="font-bold">
+              UPI ID (for Payment QR)
+              <input
+                placeholder="yourshop@upi"
+                value={form.upi_id ?? ""}
+                onChange={(e) => setForm({ ...form, upi_id: e.target.value })}
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-sm"
+              />
+            </label>
+            <label className="font-bold">
+              GST Number (Optional)
+              <input
+                value={form.gstin ?? ""}
+                onChange={(e) => setForm({ ...form, gstin: e.target.value })}
+                placeholder="Leave blank if no GST"
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-sm"
+              />
+            </label>
+            <label className="font-bold">
+              Bill Prefix
+              <input
+                maxLength={6}
+                value={form.invoice_prefix}
+                onChange={(e) => setForm({ ...form, invoice_prefix: e.target.value.toUpperCase() })}
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-sm font-bold"
+              />
+            </label>
+          </div>
+        </section>
+
+        {/* Card 2: Free Juice Stamp Rules */}
+        <section className="rounded-[14px] border border-pos-border bg-pos-surface p-5 shadow-sm">
+          <h2 className="flex items-center gap-2 text-base font-extrabold text-pos-ink mb-3">
+            <Star className="h-5 w-5 text-amber-500" />
+            Free Juice Stamp Rules
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-3 text-xs">
+            <label className="font-bold">
+              Stamps Needed for Free Juice
+              <input
+                type="number"
+                min="2"
+                max="30"
+                value={form.sticker_board_size}
+                onChange={(e) => setForm({ ...form, sticker_board_size: Number(e.target.value) })}
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-base font-bold tabular-nums"
+              />
+            </label>
+            <label className="font-bold">
+              Minimum Bill for 1 Stamp (₹)
+              <input
+                type="number"
+                min="0"
+                value={form.min_bill_for_sticker_paise / 100}
+                onChange={(e) =>
+                  setForm({ ...form, min_bill_for_sticker_paise: rupeesToPaise(Number(e.target.value)) })
+                }
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-base font-bold tabular-nums"
+              />
+            </label>
+            <label className="font-bold">
+              Reward Valid Days
+              <input
+                type="number"
+                min="1"
+                max="365"
+                value={form.default_reward_validity_days}
+                onChange={(e) =>
+                  setForm({ ...form, default_reward_validity_days: Number(e.target.value) })
+                }
+                className="mt-1 h-11 w-full rounded-[10px] border border-pos-border bg-pos-bg px-3 text-base font-bold tabular-nums"
+              />
+            </label>
+          </div>
+          <div className="mt-4">
+            <button
+              type="submit"
+              className="inline-flex h-12 items-center gap-2 rounded-[10px] bg-pos-primary px-6 text-sm font-extrabold text-white shadow-sm"
+            >
+              <Check className="h-4 w-4" />
+              Save Settings
+            </button>
+          </div>
+        </section>
+      </form>
+
+      {/* Card 3: Screen Lock PIN */}
+      <form
+        onSubmit={handleSetPin}
+        className="rounded-[14px] border border-pos-border bg-pos-surface p-5 space-y-2.5 shadow-sm max-w-md"
+      >
+        <h2 className="flex items-center gap-2 text-base font-extrabold text-pos-ink">
+          <Lock className="h-5 w-5 text-pos-primary" />
+          Screen Lock PIN
+        </h2>
+        <p className="text-xs text-pos-muted">Set a 4-digit PIN to lock the billing screen when you step away.</p>
+        <div className="flex gap-2">
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={newPin}
+            onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
+            placeholder="4–6 digit PIN"
+            className="h-11 flex-1 rounded-[10px] border border-pos-border bg-pos-bg px-3 text-sm font-bold tabular-nums"
+          />
+          <button type="submit" className="h-11 rounded-[10px] bg-pos-ink px-5 text-xs font-extrabold text-white">
+            Set PIN
+          </button>
+        </div>
+      </form>
+    </main>
+  );
+}
