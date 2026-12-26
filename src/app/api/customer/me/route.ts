@@ -19,14 +19,36 @@ export async function GET() {
     return NextResponse.json({ authenticated: false, shop, savedCoupons: [] });
   }
 
-  const customerId = await getAuthenticatedCustomerId();
-  if (!customerId) {
-    const savedCoupons = await loadSavedCouponsForCustomer(null);
-    return NextResponse.json({ authenticated: false, shop, savedCoupons });
-  }
-
   const admin = createSupabaseAdminClient();
   const nowIso = new Date().toISOString();
+  const boardSize = Math.max(2, shop.sticker_board_size || 10);
+
+  const loadMilestones = async (): Promise<CustomerMilestoneDto[]> => {
+    const { data: rules } = await admin
+      .from("offer_rules")
+      .select("name, milestone_slot, discount_type, discount_value, is_active")
+      .eq("offer_type", "sticker_milestone")
+      .eq("is_active", true)
+      .order("milestone_slot", { ascending: true });
+    return (rules ?? [])
+      .filter((r) => r.milestone_slot != null && r.milestone_slot <= boardSize)
+      .map((r) => ({
+        slot: Number(r.milestone_slot),
+        title: r.name,
+        label: milestoneBadgeLabel(r),
+        discount_type: r.discount_type as CustomerMilestoneDto["discount_type"],
+        discount_value: Number(r.discount_value),
+      }));
+  };
+
+  const customerId = await getAuthenticatedCustomerId();
+  if (!customerId) {
+    const [savedCoupons, milestones] = await Promise.all([
+      loadSavedCouponsForCustomer(null),
+      loadMilestones().catch(() => [] as CustomerMilestoneDto[]),
+    ]);
+    return NextResponse.json({ authenticated: false, shop, savedCoupons, milestones });
+  }
 
   const [
     { data: customer },
@@ -104,7 +126,6 @@ export async function GET() {
     created_at: string;
   }>;
 
-  const boardSize = Math.max(2, shop.sticker_board_size || 10);
   const reconciled = reconcileCustomerLoyaltySnapshot({
     storedCurrentStickers: Number(customer.current_stickers ?? 0),
     storedCompletedBoards: Number(customer.completed_boards ?? 0),

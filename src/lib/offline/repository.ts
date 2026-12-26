@@ -1097,11 +1097,12 @@ export async function enqueueEntitySync(
     | "category"
     | "menu_item"
     | "item_size"
+    | "recipe"
     | "stock_item"
     | "shop_settings"
     | "message_log"
     | "customer",
-  operation: "upsert" | "insert",
+  operation: "upsert" | "insert" | "delete",
   payload: Record<string, unknown>
 ): Promise<void> {
   const db = getPosLocalDb();

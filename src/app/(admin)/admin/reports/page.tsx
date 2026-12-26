@@ -18,7 +18,7 @@ import { JuiceVisual } from "@/components/shared/JuiceVisual";
 import { formatInr } from "@/lib/domain/money";
 import { getIstDateString, getIstHour } from "@/lib/domain/numbering";
 import { getPosLocalDb } from "@/lib/offline/db";
-import type { BillLineRecord, BillRecord, PaymentRecord, StockMovementRecord } from "@/lib/types/domain";
+import type { BillLineRecord, BillRecord, PaymentRecord, ReferralRecord, StockMovementRecord } from "@/lib/types/domain";
 
 function formatHour(hr: number) {
   if (hr === 0) return "12 AM";
@@ -33,20 +33,23 @@ export default function AdminReportsPage() {
   const [bills, setBills] = useState<BillRecord[]>([]);
   const [lines, setLines] = useState<BillLineRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [movements, setMovements] = useState<StockMovementRecord[]>([]);
   const [loadedAtMs, setLoadedAtMs] = useState(0);
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
-    const [b, l, p, m] = await Promise.all([
+    const [b, l, p, rf, m] = await Promise.all([
       db.bills.toArray(),
       db.bill_lines.toArray(),
       db.payments.toArray(),
+      db.referrals.toArray(),
       db.stock_movements.toArray(),
     ]);
     setBills(b);
     setLines(l);
     setPayments(p);
+    setReferrals(rf);
     setMovements(m);
     setLoadedAtMs(Date.now());
   }, []);
@@ -82,6 +85,7 @@ export default function AdminReportsPage() {
     };
 
     const currentBills = bills.filter((b) => b.status === "paid" && inRange(b.business_date, "current"));
+    const cancelledCount = bills.filter((b) => b.status === "cancelled" && inRange(b.business_date, "current")).length;
     const prevBills = bills.filter((b) => b.status === "paid" && inRange(b.business_date, "previous"));
 
     const currentBillIds = new Set(currentBills.map((b) => b.id));
@@ -134,15 +138,21 @@ export default function AdminReportsPage() {
 
     const grossProfit = totalSales - totalCgst - totalSgst - totalCogs - wastagePaise;
     const avgBill = currentBills.length ? Math.round(totalSales / currentBills.length) : 0;
+    const referralsConverted = referrals.filter((r) => r.status === "converted" && r.converted_at && inRange(getIstDateString(new Date(r.converted_at)), "current")).length;
 
     return {
       billCount: currentBills.length,
+      cancelledCount,
       prevBillCount: prevBills.length,
       totalSales,
       prevSales,
       growthPct,
       grossProfit,
+      totalCgst,
+      totalSgst,
       totalDiscounts,
+      wastagePaise,
+      referralsConverted,
       cashSales,
       upiSales,
       avgBill,
@@ -152,16 +162,19 @@ export default function AdminReportsPage() {
       recentDays,
       paidBills: currentBills,
     };
-  }, [bills, lines, payments, movements, range, loadedAtMs]);
+  }, [bills, lines, payments, referrals, movements, range, loadedAtMs]);
 
   function exportCsv() {
+    const methodByBill = new Map(payments.filter((p) => p.direction === "in").map((p) => [p.bill_id, p.method]));
     const rows = [
-      ["Bill Number", "Date", "Token", "Customer", "Total Amount (Rs)", "Status"],
+      ["Bill Number", "Date", "Token", "Customer", "Payment", "Discount (Rs)", "Total Amount (Rs)", "Status"],
       ...metrics.paidBills.map((b) => [
         b.bill_number,
         b.business_date,
         String(b.token_number),
         `"${(b.customer_name_snapshot ?? "Walk-in").replaceAll('"', '""')}"`,
+        methodByBill.get(b.id) ?? "",
+        (b.discount_paise / 100).toFixed(2),
         (b.total_paise / 100).toFixed(2),
         b.status,
       ]),
@@ -305,6 +318,30 @@ export default function AdminReportsPage() {
             After ingredient &amp; fruit cost
           </p>
         </div>
+      </div>
+
+      {/* Compact Detail Summary Strip */}
+      <div className="flex flex-wrap gap-2 text-xs font-bold tabular-nums">
+        <span className="rounded-lg border border-pos-border bg-pos-surface px-3 py-1.5">
+          Avg Bill: {formatInr(metrics.avgBill)}
+        </span>
+        <span className="rounded-lg border border-pos-border bg-pos-surface px-3 py-1.5">
+          Discounts: {formatInr(metrics.totalDiscounts)}
+        </span>
+        <span className="rounded-lg border border-pos-border bg-pos-surface px-3 py-1.5">
+          Cancelled: {metrics.cancelledCount}
+        </span>
+        <span className="rounded-lg border border-pos-border bg-pos-surface px-3 py-1.5">
+          Wastage: {formatInr(metrics.wastagePaise)}
+        </span>
+        <span className="rounded-lg border border-pos-border bg-pos-surface px-3 py-1.5">
+          Referrals Converted: {metrics.referralsConverted}
+        </span>
+        {(metrics.totalCgst > 0 || metrics.totalSgst > 0) && (
+          <span className="rounded-lg border border-pos-border bg-pos-surface px-3 py-1.5">
+            GST: CGST {formatInr(metrics.totalCgst)} + SGST {formatInr(metrics.totalSgst)}
+          </span>
+        )}
       </div>
 
       {/* Daily Sales Bar Chart for Week & Month */}

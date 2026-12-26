@@ -44,6 +44,7 @@ import type {
   BillLineRecord,
   BillRecord,
   CartLine,
+  CategoryRecord,
   CheckInRecord,
   CouponRecord,
   CustomerRecord,
@@ -88,6 +89,8 @@ function AdminBillingPageInner() {
 
   const [settings, setSettings] = useState<ShopSettingsRecord | null>(null);
   const [nextBillPreview, setNextBillPreview] = useState("FJ2627-00001");
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const [selectedCatId, setSelectedCatId] = useState<string>("all");
   const [items, setItems] = useState<MenuItemRecord[]>([]);
   const [sizes, setSizes] = useState<ItemSizeRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
@@ -106,9 +109,11 @@ function AdminBillingPageInner() {
   const [appliedCoupon, setAppliedCoupon] = useState<CouponRecord | null>(null);
   const [discountOverrideKey, setDiscountOverrideKey] = useState<string>("auto");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [cashReceivedInput, setCashReceivedInput] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [showUpiQr, setShowUpiQr] = useState(false);
+  const seenCheckInIdsRef = useRef<Set<string> | null>(null);
 
   // Modals
   const [scannerMode, setScannerMode] = useState<"card" | "coupon" | null>(null);
@@ -130,8 +135,9 @@ function AdminBillingPageInner() {
   const loadData = useCallback(async () => {
     const db = getPosLocalDb();
     const bDate = getIstDateString();
-    const [s, mItems, mSizes, custs, checks, rews, cpns, rules, drafts, todayBills] = await Promise.all([
+    const [s, cats, mItems, mSizes, custs, checks, rews, cpns, rules, drafts, todayBills] = await Promise.all([
       db.shop_settings.get(1),
+      db.categories.toArray(),
       db.menu_items.toArray(),
       db.item_sizes.toArray(),
       db.customers.toArray(),
@@ -163,6 +169,7 @@ function AdminBillingPageInner() {
     }
 
     const nowMs = Date.now();
+    setCategories(cats.filter((c) => c.is_active).sort((a, b) => a.sort_order - b.sort_order));
     setItems(mItems.filter((i) => i.is_active).sort((a, b) => a.sort_order - b.sort_order));
     setSizes(mSizes.filter((sz) => sz.is_active).sort((a, b) => a.sort_order - b.sort_order));
     setCustomers(
@@ -174,11 +181,20 @@ function AdminBillingPageInner() {
           return bTime - aTime;
         })
     );
-    setCheckIns(
-      checks
-        .filter((ci) => ci.status === "waiting" && new Date(ci.expires_at).getTime() > nowMs)
-        .sort((a, b) => new Date(b.checked_in_at).getTime() - new Date(a.checked_in_at).getTime())
-    );
+    const activeChecks = checks
+      .filter((ci) => ci.status === "waiting" && new Date(ci.expires_at).getTime() > nowMs)
+      .sort((a, b) => new Date(b.checked_in_at).getTime() - new Date(a.checked_in_at).getTime());
+
+    // Soft arrival notification when a brand-new check-in arrives without disturbing the current bill
+    if (seenCheckInIdsRef.current !== null) {
+      const brandNew = activeChecks.find((ci) => !seenCheckInIdsRef.current!.has(ci.id));
+      if (brandNew) {
+        const who = custs.find((c) => c.id === brandNew.customer_id);
+        if (who) setNoticeMsg(`${who.name} just arrived at the counter!`);
+      }
+    }
+    seenCheckInIdsRef.current = new Set(activeChecks.map((ci) => ci.id));
+    setCheckIns(activeChecks);
     setRewards(rews);
     setCoupons(cpns);
     setOfferRules(rules);
@@ -273,9 +289,12 @@ function AdminBillingPageInner() {
 
   const filteredItems = useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((item) => item.name.toLowerCase().includes(q));
-  }, [items, menuSearch]);
+    return items.filter((item) => {
+      if (selectedCatId !== "all" && item.category_id !== selectedCatId) return false;
+      if (q && !item.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [items, menuSearch, selectedCatId]);
 
   const filteredCustomers = useMemo(() => {
     const q = custSearch.trim().toLowerCase();
@@ -448,11 +467,15 @@ function AdminBillingPageInner() {
     void loadData();
   }
 
-  function clearCart() {
+  function clearCart(confirmIfMany = false) {
+    if (confirmIfMany && cartLines.reduce((s, l) => s + l.quantity, 0) > 1) {
+      if (!window.confirm("Clear the current bill?")) return;
+    }
     setCartLines([]);
     setSelectedCustomerId(null);
     setSelectedCheckInId(null);
     setAppliedCoupon(null);
+    setCashReceivedInput("");
     setErrorMsg(null);
     setNoticeMsg(null);
     setDiscountOverrideKey("auto");
@@ -571,13 +594,25 @@ function AdminBillingPageInner() {
           }
         : null;
 
+      const cashReceivedPaise =
+        method === "cash" && cashReceivedInput.trim()
+          ? Math.round(Number(cashReceivedInput) * 100)
+          : method === "cash"
+            ? taxSummary.totalPaise
+            : null;
+      if (method === "cash" && cashReceivedPaise !== null && cashReceivedPaise < taxSummary.totalPaise) {
+        setErrorMsg("Cash received is less than bill total.");
+        setPaying(false);
+        return;
+      }
+
       const result = await savePaidBillAtomic({
         cartLines,
         customerId: selectedCustomerId,
         checkInId: selectedCheckInId,
         discount: discountChoice,
         paymentMethod: method,
-        cashReceivedPaise: method === "cash" ? taxSummary.totalPaise : null,
+        cashReceivedPaise,
         upiRefNote,
         activeDraftId: ACTIVE_DRAFT_ID,
       });
@@ -621,6 +656,7 @@ function AdminBillingPageInner() {
       setSelectedCheckInId(null);
       setAppliedCoupon(null);
       setDiscountOverrideKey("auto");
+      setCashReceivedInput("");
       setPaymentMethod("cash");
       await refreshSyncStatus();
       void triggerSync();
@@ -716,7 +752,7 @@ function AdminBillingPageInner() {
       )}
 
       {/* 3-Column Landscape Grid */}
-      <div className="no-print grid min-h-0 flex-1 grid-cols-[24%_46%_30%] max-h-[calc(100dvh-52px)]">
+      <div className="no-print grid min-h-0 flex-1 grid-cols-[24%_46%_30%]">
         {/* LEFT: Customer Picker (Arrived + All Registered Customers) */}
         <section
           aria-label="Select Customer"
@@ -930,9 +966,9 @@ function AdminBillingPageInner() {
           </div>
         </section>
 
-        {/* MIDDLE: Visual Juice Cards (No Categories, No Add-ons) */}
+        {/* MIDDLE: Visual Juice Cards */}
         <section aria-label="Juices" className="flex min-h-0 flex-col p-3">
-          <div className="relative mb-3">
+          <div className="relative mb-2">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-pos-muted" />
             <input
               type="search"
@@ -940,9 +976,39 @@ function AdminBillingPageInner() {
               onChange={(e) => setMenuSearch(e.target.value)}
               placeholder="Search juice..."
               aria-label="Search juices"
-              className="h-12 w-full rounded-[12px] border border-pos-border bg-pos-surface pr-3 pl-10 text-sm font-medium"
+              className="h-11 w-full rounded-[12px] border border-pos-border bg-pos-surface pr-3 pl-10 text-sm font-medium"
             />
           </div>
+
+          {categories.length > 1 && (
+            <div className="no-scrollbar mb-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setSelectedCatId("all")}
+                className={`h-8 shrink-0 rounded-full px-3 text-[11px] font-bold ${
+                  selectedCatId === "all"
+                    ? "bg-pos-primary text-white"
+                    : "border border-pos-border bg-pos-surface text-pos-muted"
+                }`}
+              >
+                All
+              </button>
+              {categories.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedCatId(c.id)}
+                  className={`h-8 shrink-0 rounded-full px-3 text-[11px] font-bold ${
+                    selectedCatId === c.id
+                      ? "bg-pos-primary text-white"
+                      : "border border-pos-border bg-pos-surface text-pos-muted"
+                  }`}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3 overflow-y-auto pr-0.5 sm:grid-cols-3">
             {filteredItems.map((item) => {
@@ -1172,52 +1238,88 @@ function AdminBillingPageInner() {
             </div>
           </div>
 
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <div className="mt-2 grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => setPaymentMethod("cash")}
               className={[
-                "flex min-h-[40px] items-center justify-center gap-1.5 rounded-[10px] border text-xs font-bold transition",
+                "flex min-h-[36px] items-center justify-center gap-1.5 rounded-[8px] border text-xs font-bold transition",
                 paymentMethod === "cash"
                   ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
                   : "border-pos-border bg-pos-bg text-pos-muted",
               ].join(" ")}
             >
-              <Banknote className="h-4 w-4" />
+              <Banknote className="h-3.5 w-3.5" />
               Cash
             </button>
             <button
               type="button"
               onClick={() => setPaymentMethod("upi")}
               className={[
-                "flex min-h-[40px] items-center justify-center gap-1.5 rounded-[10px] border text-xs font-bold transition",
+                "flex min-h-[36px] items-center justify-center gap-1.5 rounded-[8px] border text-xs font-bold transition",
                 paymentMethod === "upi"
                   ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
                   : "border-pos-border bg-pos-bg text-pos-muted",
               ].join(" ")}
             >
-              <Smartphone className="h-4 w-4" />
+              <Smartphone className="h-3.5 w-3.5" />
               UPI
             </button>
           </div>
 
-          <div className="mt-2 grid grid-cols-2 gap-2">
+          {paymentMethod === "cash" && taxSummary.totalPaise > 0 && (
+            <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={cashReceivedInput}
+                onChange={(e) => setCashReceivedInput(e.target.value)}
+                placeholder="Cash recd ₹"
+                aria-label="Cash received in rupees"
+                className="h-8 w-24 rounded-[8px] border border-pos-border bg-pos-bg px-2 text-xs font-bold tabular-nums"
+              />
+              {cashReceivedInput.trim() && Number(cashReceivedInput) * 100 >= taxSummary.totalPaise ? (
+                <span className="font-bold text-pos-primary tabular-nums">
+                  Change: {formatInr(Math.round(Number(cashReceivedInput) * 100) - taxSummary.totalPaise)}
+                </span>
+              ) : (
+                <div className="flex gap-1">
+                  {[100, 200, 500]
+                    .filter((n) => n * 100 >= taxSummary.totalPaise)
+                    .slice(0, 2)
+                    .map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setCashReceivedInput(String(n))}
+                        className="h-8 rounded-[6px] border border-pos-border bg-pos-bg px-2 text-[10px] font-bold tabular-nums"
+                      >
+                        ₹{n}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
             <button
               type="button"
               disabled={cartLines.length === 0 && !appliedCoupon}
               onClick={handleHoldBill}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[10px] border border-pos-border bg-pos-bg text-xs font-bold text-pos-ink disabled:opacity-50"
+              className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] border border-pos-border bg-pos-bg text-xs font-bold text-pos-ink disabled:opacity-50"
             >
-              <PauseCircle className="h-4 w-4" />
+              <PauseCircle className="h-3.5 w-3.5" />
               Hold
             </button>
             <button
               type="button"
               disabled={cartLines.length === 0 && !appliedCoupon}
-              onClick={clearCart}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[10px] border border-pos-danger/30 bg-pos-danger-bg text-xs font-bold text-pos-danger disabled:opacity-50"
+              onClick={() => clearCart(true)}
+              className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] border border-pos-danger/30 bg-pos-danger-bg text-xs font-bold text-pos-danger disabled:opacity-50"
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="h-3.5 w-3.5" />
               Clear
             </button>
           </div>
@@ -1226,9 +1328,9 @@ function AdminBillingPageInner() {
             type="button"
             disabled={cartLines.length === 0 || paying}
             onClick={handleGenerateBill}
-            className="mt-2 flex min-h-[54px] w-full items-center justify-center gap-2 rounded-[12px] bg-pos-primary px-4 text-base font-extrabold text-white shadow-sm hover:bg-pos-primary-hover disabled:opacity-50"
+            className="mt-1.5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[10px] bg-pos-primary px-4 text-sm font-extrabold text-white shadow-sm hover:bg-pos-primary-hover disabled:opacity-50"
           >
-            <ReceiptIndianRupee className="h-5 w-5" />
+            <ReceiptIndianRupee className="h-4 w-4" />
             {paying
               ? "Making Bill..."
               : `Pay ${paymentMethod.toUpperCase()} · ${formatInr(taxSummary.totalPaise)}`}

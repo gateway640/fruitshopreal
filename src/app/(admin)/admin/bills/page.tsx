@@ -9,13 +9,14 @@ import { formatInr } from "@/lib/domain/money";
 import { buildWhatsAppBillText, buildWhatsAppUrl } from "@/lib/domain/whatsapp";
 import { getPosLocalDb } from "@/lib/offline/db";
 import { cancelBillAtomic, updateBillWhatsappStatusLocal } from "@/lib/offline/repository";
-import type { BillLineRecord, BillRecord, CustomerRecord, ShopSettingsRecord } from "@/lib/types/domain";
+import type { BillLineRecord, BillRecord, CustomerRecord, PaymentRecord, ShopSettingsRecord } from "@/lib/types/domain";
 
 export default function AdminBillsPage() {
   const { ready, dataRevision, bumpRevision, refreshSyncStatus, triggerSync } = usePos();
   const [settings, setSettings] = useState<ShopSettingsRecord | null>(null);
   const [bills, setBills] = useState<BillRecord[]>([]);
   const [lines, setLines] = useState<BillLineRecord[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "wa_pending" | "cancelled">("all");
@@ -24,18 +25,21 @@ export default function AdminBillsPage() {
   const [cancelReason, setCancelReason] = useState("");
   const [juiceMade, setJuiceMade] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
-    const [s, b, l, c] = await Promise.all([
+    const [s, b, l, p, c] = await Promise.all([
       db.shop_settings.get(1),
       db.bills.orderBy("paid_at").reverse().toArray(),
       db.bill_lines.toArray(),
+      db.payments.toArray(),
       db.customers.toArray(),
     ]);
     setSettings(s ?? null);
     setBills(b);
     setLines(l);
+    setPayments(p);
     setCustomers(c);
   }, []);
 
@@ -91,9 +95,23 @@ export default function AdminBillsPage() {
     return buildWhatsAppUrl(bill.customer_phone_snapshot, text);
   }
 
+  const paymentByBillId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of payments) {
+      if (p.direction === "in") map.set(p.bill_id, p.method);
+    }
+    return map;
+  }, [payments]);
+
+  const paidCount = bills.filter((b) => b.status === "paid").length;
+  const cancelledCount = bills.filter((b) => b.status === "cancelled").length;
+  const waPendingCount = bills.filter((b) => b.status === "paid" && b.whatsapp_status === "pending").length;
+
   async function handleConfirmCancel(e: React.FormEvent) {
     e.preventDefault();
     if (!cancelTarget) return;
+    setErrorMsg(null);
+    setFeedback(null);
     try {
       const res = await cancelBillAtomic({
         billId: cancelTarget.id,
@@ -112,7 +130,7 @@ export default function AdminBillsPage() {
       void triggerSync();
       bumpRevision();
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : "Cancel failed.");
+      setErrorMsg(err instanceof Error ? err.message : "Cancel failed.");
     }
   }
 
@@ -144,11 +162,23 @@ export default function AdminBillsPage() {
       </header>
 
       {feedback && (
-        <div className="mb-3 flex items-center justify-between rounded-[10px] border border-pos-warning/40 bg-pos-warning-bg px-3 py-2 text-xs font-semibold text-pos-warning">
+        <div className="mb-3 flex items-center justify-between rounded-[10px] border border-pos-primary/30 bg-pos-primary/10 px-3 py-2 text-xs font-semibold text-pos-primary">
           <span>{feedback}</span>
           <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss"><X className="h-4 w-4" /></button>
         </div>
       )}
+      {errorMsg && (
+        <div className="mb-3 flex items-center justify-between rounded-[10px] border border-pos-danger/30 bg-pos-danger-bg px-3 py-2 text-xs font-semibold text-pos-danger">
+          <span>{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss"><X className="h-4 w-4" /></button>
+        </div>
+      )}
+
+      <div className="no-print mb-3 flex flex-wrap gap-2 text-xs font-bold">
+        <span className="rounded-lg border border-pos-border bg-pos-surface px-3 py-1.5 text-pos-ink">Paid: {paidCount}</span>
+        <span className="rounded-lg border border-pos-border bg-pos-surface px-3 py-1.5 text-pos-danger">Cancelled: {cancelledCount}</span>
+        <span className="rounded-lg border border-pos-warning/40 bg-pos-warning-bg px-3 py-1.5 text-pos-warning">WA Pending: {waPendingCount}</span>
+      </div>
 
       <div className="no-print relative mb-3 max-w-sm">
         <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-pos-muted" />
@@ -192,7 +222,12 @@ export default function AdminBillsPage() {
                     </td>
                     <td className="px-3 py-2.5">{b.customer_name_snapshot ?? "Walk-in"}</td>
                     <td className="px-3 py-2.5 text-right font-bold tabular-nums">
-                      {formatInr(b.total_paise, { showZeroDecimals: true })}
+                      <span>{formatInr(b.total_paise, { showZeroDecimals: true })}</span>
+                      {paymentByBillId.get(b.id) && (
+                        <span className="ml-1.5 rounded bg-pos-bg px-1.5 py-0.5 text-[9px] font-bold uppercase text-pos-muted">
+                          {paymentByBillId.get(b.id)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5">
                       <span
@@ -235,6 +270,20 @@ export default function AdminBillsPage() {
                             <MessageCircle className="h-3.5 w-3.5" />
                             WA
                           </a>
+                        )}
+                        {b.status === "paid" && b.whatsapp_status === "pending" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await updateBillWhatsappStatusLocal(b.id, "skipped");
+                              await refreshSyncStatus();
+                              void triggerSync();
+                              void load();
+                            }}
+                            className="inline-flex h-9 items-center rounded-[8px] border border-pos-border bg-pos-bg px-2 text-[10px] font-bold text-pos-muted"
+                          >
+                            Skip
+                          </button>
                         )}
                         {b.status === "paid" && (
                           <button

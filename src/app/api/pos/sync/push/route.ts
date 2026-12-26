@@ -440,6 +440,10 @@ export async function POST(req: Request) {
         mustOk((await admin.from("menu_items").upsert(p as never, { onConflict: "id" })).error);
       } else if (ev.entity_type === "item_size" && ev.operation === "upsert") {
         mustOk((await admin.from("item_sizes").upsert(p as never, { onConflict: "id" })).error);
+      } else if (ev.entity_type === "recipe" && ev.operation === "upsert") {
+        mustOk((await admin.from("recipes").upsert(p as never, { onConflict: "id" })).error);
+      } else if (ev.entity_type === "recipe" && ev.operation === "delete") {
+        mustOk((await admin.from("recipes").delete().eq("id", String(p.id))).error);
       } else if (ev.entity_type === "stock_item" && ev.operation === "upsert") {
         mustOk((await admin.from("stock_items").upsert(p as never, { onConflict: "id" })).error);
       } else if (ev.entity_type === "shop_settings" && ev.operation === "upsert") {

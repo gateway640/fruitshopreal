@@ -2,13 +2,41 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { Ban, Gift, Printer, QrCode, Smartphone, Star, TicketPlus } from "lucide-react";
+import {
+  Ban,
+  Check,
+  Copy,
+  Edit3,
+  Gift,
+  MessageCircle,
+  Plus,
+  Printer,
+  QrCode,
+  Smartphone,
+  Star,
+  TicketPlus,
+  X,
+} from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
-import { MangoIcon, OrangeIcon, PineappleIcon, WatermelonIcon } from "@/components/customer/FruitIllustrations";
+import {
+  MangoIcon,
+  OrangeIcon,
+  PineappleIcon,
+  WatermelonIcon,
+} from "@/components/customer/FruitIllustrations";
 import { formatInr, rupeesToPaise } from "@/lib/domain/money";
+import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
-import { generateCouponBatchLocal, disableCouponLocal, enqueueEntitySync } from "@/lib/offline/repository";
-import type { CouponRecord, OfferRuleRecord, ShopSettingsRecord } from "@/lib/types/domain";
+import {
+  disableCouponLocal,
+  enqueueEntitySync,
+  generateCouponBatchLocal,
+} from "@/lib/offline/repository";
+import type {
+  CouponRecord,
+  OfferRuleRecord,
+  ShopSettingsRecord,
+} from "@/lib/types/domain";
 
 function UniqueStickerCard({
   shopName,
@@ -39,7 +67,6 @@ function UniqueStickerCard({
         compact ? "p-4" : "w-full max-w-md",
       ].join(" ")}
     >
-      {/* Branded Fruit Header */}
       <div
         className={[
           "w-full text-center text-white",
@@ -49,41 +76,51 @@ function UniqueStickerCard({
           compact ? "-mx-4 -mt-4 mb-3 px-4 py-3" : "px-6 py-4",
         ].join(" ")}
       >
-        <div className="flex items-center justify-center gap-2 mb-1">
+        <div className="mb-1 flex items-center justify-center gap-2">
           <MangoIcon className={compact ? "h-6 w-6" : "h-8 w-8"} />
           <WatermelonIcon className={compact ? "h-6 w-6" : "h-8 w-8"} />
           <OrangeIcon className={compact ? "h-6 w-6" : "h-8 w-8"} />
           {!compact && <PineappleIcon className="h-8 w-8" />}
         </div>
-        <h3 className={compact ? "text-sm font-black uppercase tracking-wide" : "text-xl font-black uppercase tracking-wide"}>
+        <h3
+          className={
+            compact
+              ? "text-sm font-black uppercase tracking-wide"
+              : "text-xl font-black uppercase tracking-wide"
+          }
+        >
           {shopName}
         </h3>
         {!compact && tagline && <p className="text-xs font-semibold opacity-95">{tagline}</p>}
       </div>
 
-      {/* Reward / Reason Badge (Only on One-Time QRs) or Stamp Badge (Normal Shop QR) */}
       <div className={compact ? "px-1" : "px-6 pt-5"}>
         {isOneTime ? (
           <div className="space-y-1">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 px-3 py-1 text-xs font-black text-amber-900">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-100 px-3 py-1 text-xs font-black text-amber-900">
               <Gift className="h-3.5 w-3.5 text-amber-600" />
               {rewardText}
             </span>
             {reasonText && (
-              <p className={compact ? "text-xs font-extrabold text-gray-800" : "text-sm font-extrabold text-gray-800"}>
+              <p
+                className={
+                  compact
+                    ? "text-xs font-extrabold text-gray-800"
+                    : "text-sm font-extrabold text-gray-800"
+                }
+              >
                 {reasonText}
               </p>
             )}
           </div>
         ) : (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 border border-emerald-200 px-3.5 py-1 text-xs font-black text-emerald-800">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-100 px-3.5 py-1 text-xs font-black text-emerald-800">
             <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
             {boardSize} STAMPS = 1 FREE JUICE!
           </span>
         )}
       </div>
 
-      {/* Crisp QR Frame */}
       <div
         className={[
           "rounded-[18px] border-2 border-dashed bg-white shadow-sm",
@@ -94,11 +131,10 @@ function UniqueStickerCard({
         <QRCodeSVG value={qrValue} size={compact ? 124 : 200} level="M" />
       </div>
 
-      {/* Footer Instructions */}
-      <div className={compact ? "w-full space-y-1" : "w-full px-6 pb-5 space-y-3"}>
+      <div className={compact ? "w-full space-y-1" : "w-full space-y-3 px-6 pb-5"}>
         {isOneTime ? (
           <>
-            <p className="rounded-full bg-gray-900 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white inline-block">
+            <p className="inline-block rounded-full bg-gray-900 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white">
               ONE-TIME GIFT QR · SHOW AT COUNTER
             </p>
             {expiryText && (
@@ -107,7 +143,11 @@ function UniqueStickerCard({
           </>
         ) : (
           <>
-            <p className={compact ? "text-xs font-black text-gray-900" : "text-sm font-black text-gray-900"}>
+            <p
+              className={
+                compact ? "text-xs font-black text-gray-900" : "text-sm font-black text-gray-900"
+              }
+            >
               SCAN WITH PHONE CAMERA
             </p>
             <p className="text-[11px] font-medium text-gray-500">
@@ -148,7 +188,9 @@ export default function AdminOffersPage() {
   const [rules, setRules] = useState<OfferRuleRecord[]>([]);
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
 
-  const [printMode, setPrintMode] = useState<"counter" | "sheet4" | "coupons">("counter");
+  const [tab, setTab] = useState<"shop_qr" | "coupons" | "offers">("shop_qr");
+  const [shopQrLayout, setShopQrLayout] = useState<"counter" | "sheet4">("counter");
+  const [couponFilter, setCouponFilter] = useState<"ready" | "used" | "other">("ready");
   const [showAllCoupons, setShowAllCoupons] = useState(false);
 
   const [batchName, setBatchName] = useState("VIP Customer Gift");
@@ -156,8 +198,15 @@ export default function AdminOffersPage() {
   const [discVal, setDiscVal] = useState("20");
   const [qty, setQty] = useState("4");
   const [daysValid, setDaysValid] = useState("30");
+  const [minBillRs, setMinBillRs] = useState("0");
+  const [maxDiscRs, setMaxDiscRs] = useState("");
+
+  const [editingRule, setEditingRule] = useState<OfferRuleRecord | null>(null);
+  const [isNewRule, setIsNewRule] = useState(false);
+
   const [loadedAtMs, setLoadedAtMs] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
@@ -167,7 +216,7 @@ export default function AdminOffersPage() {
       db.coupons.toArray(),
     ]);
     setSettings(s ?? null);
-    setRules(r.sort((a, b) => a.offer_type.localeCompare(b.offer_type)));
+    setRules(r.sort((a, b) => a.offer_type.localeCompare(b.offer_type) || a.name.localeCompare(b.name)));
     setCoupons(c.sort((a, b) => b.created_at.localeCompare(a.created_at)));
     setLoadedAtMs(Date.now());
   }, []);
@@ -192,41 +241,95 @@ export default function AdminOffersPage() {
     const { coupons: created } = await generateCouponBatchLocal({
       name: batchName,
       discountType: discType,
-      discountValue: discType === "percent" ? Math.round(Number(discVal) * 100) : rupeesToPaise(Number(discVal)),
-      minBillPaise: 0,
-      maxDiscountPaise: null,
+      discountValue:
+        discType === "percent"
+          ? Math.round(Number(discVal) * 100)
+          : rupeesToPaise(Number(discVal)),
+      minBillPaise: rupeesToPaise(Math.max(0, Number(minBillRs || 0))),
+      maxDiscountPaise: maxDiscRs.trim() ? rupeesToPaise(Math.max(1, Number(maxDiscRs))) : null,
       quantity: Math.min(100, Math.max(1, Number(qty || 1))),
       expiresAtIso,
     });
-    setNotice(`Created ${created.length} one-time QR stickers and queued cloud sync!`);
-    setPrintMode("coupons");
+    setNotice(`Created ${created.length} one-time gift QR stickers and queued cloud sync!`);
+    setCouponFilter("ready");
     await refreshSyncStatus();
     void triggerSync();
     bumpRevision();
   }
 
-  const readyCoupons = coupons.filter(
-    (c) => c.status === "unused" && (loadedAtMs === 0 || new Date(c.expires_at).getTime() >= loadedAtMs)
-  );
+  async function handleSaveRule(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingRule || !editingRule.name.trim()) return;
+    const updated: OfferRuleRecord = {
+      ...editingRule,
+      name: editingRule.name.trim(),
+      updated_at: new Date().toISOString(),
+    };
+    await getPosLocalDb().offer_rules.put(updated);
+    await enqueueEntitySync("offer_rule", "upsert", updated as unknown as Record<string, unknown>);
+    setEditingRule(null);
+    setIsNewRule(false);
+    setNotice(`Saved offer "${updated.name}".`);
+    await refreshSyncStatus();
+    void triggerSync();
+    bumpRevision();
+  }
+
+  const effectiveStatus = (c: CouponRecord) =>
+    c.status === "unused" && loadedAtMs > 0 && new Date(c.expires_at).getTime() < loadedAtMs
+      ? "expired"
+      : c.status;
+
+  const readyCoupons = coupons.filter((c) => effectiveStatus(c) === "unused");
+  const filteredCoupons = coupons.filter((c) => {
+    const st = effectiveStatus(c);
+    if (couponFilter === "ready") return st === "unused";
+    if (couponFilter === "used") return st === "used";
+    return st === "expired" || st === "disabled";
+  });
 
   return (
-    <main className="p-4 sm:p-5 space-y-6">
-      {/* Header */}
+    <main className="p-4 sm:p-5 space-y-5">
+      {/* Header + 3 Clean Tabs */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-extrabold text-pos-ink">Shop QR Stickers &amp; Offers</h1>
+          <h1 className="text-xl font-extrabold text-pos-ink">QR Stickers &amp; Offers</h1>
           <p className="text-xs text-pos-muted">
-            Print branded stickers for your shop counter, tables, or one-time gift coupons.
+            Simple tabs: Shop QR posters, One-time gift stickers, and automatic offers.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex h-12 items-center gap-2 rounded-[12px] bg-pos-ink px-5 text-sm font-extrabold text-white shadow-sm"
-        >
-          <Printer className="h-4 w-4" />
-          Print Selected Stickers
-        </button>
+        {tab !== "offers" && (
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-pos-ink px-4 text-xs font-extrabold text-white shadow-sm"
+          >
+            <Printer className="h-4 w-4" />
+            Print View
+          </button>
+        )}
+      </div>
+
+      <div className="no-print flex flex-wrap gap-2 border-b border-pos-border pb-3">
+        {[
+          { id: "shop_qr", label: "Shop QR Standee" },
+          { id: "coupons", label: `Gift QR Coupons (${readyCoupons.length})` },
+          { id: "offers", label: `Auto Offers (${rules.filter((r) => r.is_active).length} ON)` },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id as "shop_qr" | "coupons" | "offers")}
+            className={[
+              "h-10 rounded-[10px] px-4 text-xs font-extrabold transition",
+              tab === t.id
+                ? "bg-pos-primary text-white shadow-sm"
+                : "border border-pos-border bg-pos-surface text-pos-ink hover:border-pos-primary",
+            ].join(" ")}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
       {notice && (
@@ -234,298 +337,549 @@ export default function AdminOffersPage() {
           {notice}
         </p>
       )}
-      {isLocalOrigin && (
+      {isLocalOrigin && tab !== "offers" && (
         <p className="no-print rounded-[10px] border border-pos-warning/40 bg-pos-warning-bg px-3.5 py-2 text-xs font-semibold text-pos-warning">
-          Tip: You are on <code>localhost</code>. Printed QRs work on this device — deploy or open via your LAN IP so customer phones can scan them.
+          Tip: You are on <code>localhost</code>. Open via your LAN IP or live domain so customer phones can scan printed QRs.
         </p>
       )}
 
-      {/* Printable QR Sticker Designer */}
-      <section className="space-y-4">
-        <div className="no-print flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setPrintMode("counter")}
-            className={[
-              "h-10 rounded-[10px] border px-4 text-xs font-bold",
-              printMode === "counter"
-                ? "border-pos-primary bg-pos-primary text-white"
-                : "border-pos-border bg-pos-surface text-pos-ink",
-            ].join(" ")}
-          >
-            Counter Standee (1 Big)
-          </button>
-          <button
-            type="button"
-            onClick={() => setPrintMode("sheet4")}
-            className={[
-              "h-10 rounded-[10px] border px-4 text-xs font-bold",
-              printMode === "sheet4"
-                ? "border-pos-primary bg-pos-primary text-white"
-                : "border-pos-border bg-pos-surface text-pos-ink",
-            ].join(" ")}
-          >
-            Table Stickers (4 per Page)
-          </button>
-          <button
-            type="button"
-            onClick={() => setPrintMode("coupons")}
-            className={[
-              "h-10 rounded-[10px] border px-4 text-xs font-bold",
-              printMode === "coupons"
-                ? "border-amber-500 bg-amber-500 text-white"
-                : "border-pos-border bg-pos-surface text-pos-ink",
-            ].join(" ")}
-          >
-            One-Time Gift Stickers ({readyCoupons.length})
-          </button>
-        </div>
-
-        {/* Sticker Preview / Print Area */}
-        <div className="print-only-root flex justify-center">
-          {printMode === "counter" && (
-            <UniqueStickerCard
-              shopName={shopName}
-              tagline={settings?.tagline}
-              qrValue={shopQrUrl}
-              boardSize={boardSize}
-            />
-          )}
-
-          {printMode === "sheet4" && (
-            <div className="grid w-full max-w-3xl grid-cols-2 gap-4">
-              {[1, 2, 3, 4].map((slot) => (
-                <UniqueStickerCard
-                  key={slot}
-                  shopName={shopName}
-                  qrValue={shopQrUrl}
-                  boardSize={boardSize}
-                  compact
-                />
-              ))}
-            </div>
-          )}
-
-          {printMode === "coupons" && (
-            readyCoupons.length === 0 ? (
-              <div className="w-full rounded-[14px] border border-dashed border-pos-border bg-pos-surface p-8 text-center text-xs text-pos-muted">
-                No active one-time gift stickers yet. Create some below!
-              </div>
+      {/* TAB 1: SHOP QR */}
+      {tab === "shop_qr" && (
+        <section className="space-y-4">
+          <div className="no-print flex gap-2">
+            <button
+              type="button"
+              onClick={() => setShopQrLayout("counter")}
+              className={`h-9 rounded-[8px] border px-3.5 text-xs font-bold ${
+                shopQrLayout === "counter"
+                  ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
+                  : "border-pos-border bg-pos-surface"
+              }`}
+            >
+              Counter Standee (1 Big)
+            </button>
+            <button
+              type="button"
+              onClick={() => setShopQrLayout("sheet4")}
+              className={`h-9 rounded-[8px] border px-3.5 text-xs font-bold ${
+                shopQrLayout === "sheet4"
+                  ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
+                  : "border-pos-border bg-pos-surface"
+              }`}
+            >
+              Table Stickers (4 per Page)
+            </button>
+          </div>
+          <div className="print-only-root flex justify-center">
+            {shopQrLayout === "counter" ? (
+              <UniqueStickerCard
+                shopName={shopName}
+                tagline={settings?.tagline}
+                qrValue={shopQrUrl}
+                boardSize={boardSize}
+              />
             ) : (
               <div className="grid w-full max-w-3xl grid-cols-2 gap-4">
-                {readyCoupons.slice(0, 12).map((cpn) => {
+                {[1, 2, 3, 4].map((slot) => (
+                  <UniqueStickerCard
+                    key={slot}
+                    shopName={shopName}
+                    qrValue={shopQrUrl}
+                    boardSize={boardSize}
+                    compact
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 2: ONE-TIME GIFT QR COUPONS */}
+      {tab === "coupons" && (
+        <section className="grid gap-5 lg:grid-cols-[310px_1fr]">
+          <form
+            onSubmit={handleGenerateBatch}
+            className="no-print h-fit space-y-3 rounded-[14px] border border-pos-border bg-pos-surface p-4 shadow-sm"
+          >
+            <h2 className="flex items-center gap-2 text-base font-bold text-pos-ink">
+              <TicketPlus className="h-5 w-5 text-amber-500" />
+              New Gift QR Stickers
+            </h2>
+            <label className="block text-xs font-bold">
+              Occasion / Name
+              <input
+                required
+                value={batchName}
+                onChange={(e) => setBatchName(e.target.value)}
+                placeholder="e.g. VIP Customer Gift"
+                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-3 text-xs"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-xs font-bold">
+                Type
+                <select
+                  value={discType}
+                  onChange={(e) => setDiscType(e.target.value as "percent" | "flat")}
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2 text-xs"
+                >
+                  <option value="percent">% Off</option>
+                  <option value="flat">₹ Off</option>
+                </select>
+              </label>
+              <label className="text-xs font-bold">
+                Value ({discType === "percent" ? "%" : "₹"})
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  value={discVal}
+                  onChange={(e) => setDiscVal(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 text-xs font-bold tabular-nums"
+                />
+              </label>
+              <label className="text-xs font-bold">
+                How Many
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={qty}
+                  onChange={(e) => setQty(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 text-xs tabular-nums"
+                />
+              </label>
+              <label className="text-xs font-bold">
+                Valid Days
+                <input
+                  type="number"
+                  min="1"
+                  max="365"
+                  value={daysValid}
+                  onChange={(e) => setDaysValid(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 text-xs tabular-nums"
+                />
+              </label>
+            </div>
+            <details className="rounded-[8px] border border-pos-border bg-pos-bg p-2.5 text-xs">
+              <summary className="cursor-pointer font-bold text-pos-muted">
+                Optional limits (min bill / max discount)
+              </summary>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <label className="font-bold">
+                  Min Bill ₹
+                  <input
+                    type="number"
+                    min="0"
+                    value={minBillRs}
+                    onChange={(e) => setMinBillRs(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-[6px] border border-pos-border bg-white px-2 tabular-nums"
+                  />
+                </label>
+                <label className="font-bold">
+                  Max Off ₹
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="No cap"
+                    value={maxDiscRs}
+                    onChange={(e) => setMaxDiscRs(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-[6px] border border-pos-border bg-white px-2 tabular-nums"
+                  />
+                </label>
+              </div>
+            </details>
+            <button
+              type="submit"
+              className="h-11 w-full rounded-[10px] bg-amber-500 text-xs font-extrabold text-white shadow-sm"
+            >
+              Create Gift Stickers
+            </button>
+          </form>
+
+          <div className="space-y-3">
+            <div className="no-print flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {[
+                  { id: "ready", label: `Ready (${readyCoupons.length})` },
+                  {
+                    id: "used",
+                    label: `Used (${coupons.filter((c) => effectiveStatus(c) === "used").length})`,
+                  },
+                  {
+                    id: "other",
+                    label: `Expired/Off (${
+                      coupons.filter((c) => ["expired", "disabled"].includes(effectiveStatus(c))).length
+                    })`,
+                  },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCouponFilter(f.id as "ready" | "used" | "other")}
+                    className={`h-9 rounded-[8px] border px-3 text-xs font-bold ${
+                      couponFilter === f.id
+                        ? "border-amber-500 bg-amber-50 text-amber-900"
+                        : "border-pos-border bg-pos-surface text-pos-muted"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              {filteredCoupons.length > 12 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCoupons((v) => !v)}
+                  className="text-xs font-bold text-pos-primary underline"
+                >
+                  {showAllCoupons ? "Show 12" : `Show all (${filteredCoupons.length})`}
+                </button>
+              )}
+            </div>
+
+            {filteredCoupons.length === 0 ? (
+              <div className="rounded-[14px] border border-dashed border-pos-border bg-pos-surface p-10 text-center text-xs text-pos-muted">
+                No gift stickers in this tab yet.
+              </div>
+            ) : (
+              <div className="print-only-root grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {(showAllCoupons ? filteredCoupons : filteredCoupons.slice(0, 12)).map((cpn) => {
+                  const eff = effectiveStatus(cpn);
+                  const url = `${origin}/c/${cpn.token}`;
                   const rewardText =
                     cpn.discount_type === "percent"
                       ? `${cpn.discount_value / 100}% OFF`
                       : `${formatInr(cpn.discount_value)} OFF`;
+                  const waHref = `https://wa.me/?text=${encodeURIComponent(
+                    `You received a ${rewardText} gift sticker at ${shopName} (${cpn.label})! Open to save it to your rewards dashboard: ${url}`
+                  )}`;
                   return (
-                    <UniqueStickerCard
+                    <div
                       key={cpn.id}
-                      shopName={shopName}
-                      qrValue={`${origin}/c/${cpn.token}`}
-                      boardSize={boardSize}
-                      rewardText={rewardText}
-                      reasonText={cpn.label}
-                      expiryText={new Date(cpn.expires_at).toLocaleDateString("en-IN")}
-                      compact
-                    />
+                      className="break-inside-avoid flex flex-col items-center rounded-[14px] border-2 border-dashed border-amber-300 bg-white p-3 text-center shadow-sm"
+                    >
+                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-900">
+                        {rewardText}
+                      </span>
+                      <p className="mt-1 w-full truncate text-xs font-extrabold text-pos-ink">
+                        {cpn.label}
+                      </p>
+                      <div className="my-2 rounded-lg border border-pos-border bg-white p-1.5">
+                        <QRCodeSVG value={url} size={92} />
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                          eff === "unused"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {eff === "unused" ? "Ready" : eff}
+                      </span>
+                      <p className="mt-1 text-[10px] text-pos-muted">
+                        Till {new Date(cpn.expires_at).toLocaleDateString("en-IN")}
+                      </p>
+
+                      {eff === "unused" && (
+                        <div className="no-print mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                          <a
+                            href={waHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[10px] font-bold text-white"
+                          >
+                            <MessageCircle className="h-3 w-3" /> WA
+                          </a>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(url);
+                                setCopiedId(cpn.id);
+                                setTimeout(() => setCopiedId(null), 1500);
+                              } catch {}
+                            }}
+                            className="inline-flex h-7 items-center gap-1 rounded border border-pos-border bg-pos-bg px-2 text-[10px] font-bold text-pos-ink"
+                          >
+                            {copiedId === cpn.id ? (
+                              <Check className="h-3 w-3 text-pos-primary" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            {copiedId === cpn.id ? "Copied" : "Link"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await disableCouponLocal(cpn.id);
+                              await refreshSyncStatus();
+                              void triggerSync();
+                              bumpRevision();
+                            }}
+                            className="inline-flex h-7 items-center gap-1 rounded bg-pos-danger-bg px-2 text-[10px] font-bold text-pos-danger"
+                          >
+                            <Ban className="h-3 w-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
-            )
-          )}
-        </div>
-      </section>
-
-      {/* Shop Automatic Offers */}
-      <section className="no-print rounded-[14px] border border-pos-border bg-pos-surface p-4 shadow-sm">
-        <h2 className="text-base font-bold text-pos-ink">Shop Offers (Automatic)</h2>
-        <p className="text-xs text-pos-muted mb-3">
-          Turn offers ON or OFF with one tap. Best offer is applied automatically on every bill.
-        </p>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {rules.map((r) => (
-            <div
-              key={r.id}
-              className="flex items-center justify-between gap-3 rounded-[12px] border border-pos-border bg-pos-bg p-3"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-pos-ink">{r.name}</p>
-                <p className="text-xs text-pos-muted">
-                  {r.discount_type === "percent"
-                    ? `${r.discount_value / 100}% Off`
-                    : r.discount_type === "flat"
-                      ? `${formatInr(r.discount_value)} Off`
-                      : "1 Free Juice"}
-                  {r.min_bill_paise > 0 ? ` · Min ${formatInr(r.min_bill_paise)}` : ""}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  const updated = { ...r, is_active: !r.is_active, updated_at: new Date().toISOString() };
-                  await getPosLocalDb().offer_rules.put(updated);
-                  await enqueueEntitySync("offer_rule", "upsert", updated as unknown as Record<string, unknown>);
-                  await refreshSyncStatus();
-                  void triggerSync();
-                  bumpRevision();
-                }}
-                className={[
-                  "h-10 shrink-0 rounded-[10px] px-4 text-xs font-extrabold transition",
-                  r.is_active
-                    ? "bg-pos-primary text-white"
-                    : "border border-pos-border bg-white text-pos-muted",
-                ].join(" ")}
-              >
-                {r.is_active ? "ON" : "OFF"}
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* One-Time Gift Sticker Maker */}
-      <section className="no-print grid gap-4 lg:grid-cols-3">
-        <form
-          onSubmit={handleGenerateBatch}
-          className="rounded-[14px] border border-pos-border bg-pos-surface p-4 space-y-3 shadow-sm"
-        >
-          <h2 className="flex items-center gap-2 text-base font-bold text-pos-ink">
-            <TicketPlus className="h-5 w-5 text-amber-500" />
-            Make One-Time Gift Stickers
-          </h2>
-          <label className="block text-xs font-bold">
-            Reason / Occasion (shown on sticker)
-            <input
-              required
-              value={batchName}
-              onChange={(e) => setBatchName(e.target.value)}
-              placeholder="e.g. Opening Special, VIP Gift"
-              className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-3 text-xs"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="text-xs font-bold">
-              Discount Type
-              <select
-                value={discType}
-                onChange={(e) => setDiscType(e.target.value as "percent" | "flat")}
-                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2 text-xs"
-              >
-                <option value="percent">% Off</option>
-                <option value="flat">₹ Off</option>
-              </select>
-            </label>
-            <label className="text-xs font-bold">
-              Value ({discType === "percent" ? "%" : "₹"})
-              <input
-                type="number"
-                value={discVal}
-                onChange={(e) => setDiscVal(e.target.value)}
-                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 text-xs tabular-nums"
-              />
-            </label>
-            <label className="text-xs font-bold">
-              How Many
-              <input
-                type="number"
-                min="1"
-                max="100"
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 text-xs tabular-nums"
-              />
-            </label>
-            <label className="text-xs font-bold">
-              Valid Days
-              <input
-                type="number"
-                min="1"
-                max="365"
-                value={daysValid}
-                onChange={(e) => setDaysValid(e.target.value)}
-                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 text-xs tabular-nums"
-              />
-            </label>
-          </div>
-          <button
-            type="submit"
-            className="h-11 w-full rounded-[10px] bg-amber-500 text-xs font-extrabold text-white shadow-sm"
-          >
-            Create Gift Stickers
-          </button>
-        </form>
-
-        <div className="lg:col-span-2 rounded-[14px] border border-pos-border bg-pos-surface p-4 shadow-sm">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-pos-ink">
-              Created Gift Stickers ({coupons.length})
-            </h2>
-            {coupons.length > 12 && (
-              <button
-                type="button"
-                onClick={() => setShowAllCoupons((v) => !v)}
-                className="text-xs font-bold text-pos-primary underline"
-              >
-                {showAllCoupons ? "Show recent 12" : `Show all (${coupons.length})`}
-              </button>
             )}
           </div>
-          {coupons.length === 0 ? (
-            <p className="py-8 text-center text-xs text-pos-muted">No gift stickers created yet.</p>
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              {(showAllCoupons ? coupons : coupons.slice(0, 12)).map((cpn) => {
-                const eff =
-                  cpn.status === "unused" && loadedAtMs > 0 && new Date(cpn.expires_at).getTime() < loadedAtMs
-                    ? "expired"
-                    : cpn.status;
-                const rewardText =
-                  cpn.discount_type === "percent"
-                    ? `${cpn.discount_value / 100}% OFF`
-                    : `${formatInr(cpn.discount_value)} OFF`;
-                return (
-                  <div
-                    key={cpn.id}
-                    className="flex flex-col items-center rounded-[12px] border border-dashed border-amber-300 bg-amber-50/30 p-3 text-center"
-                  >
-                    <div className="rounded bg-white p-1.5 border border-pos-border">
-                      <QRCodeSVG value={`${origin}/c/${cpn.token}`} size={64} />
-                    </div>
-                    <span className="mt-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
-                      {rewardText}
+        </section>
+      )}
+
+      {/* TAB 3: AUTOMATIC OFFERS */}
+      {tab === "offers" && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-pos-muted">
+              Only the single biggest offer applies per bill — saved rewards stay unused when a bigger offer beats them.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setIsNewRule(true);
+                setEditingRule({
+                  id: generateUuidV7(),
+                  name: "",
+                  offer_type: "bill_amount",
+                  discount_type: "percent",
+                  discount_value: 1000,
+                  min_bill_paise: 15000,
+                  max_discount_paise: 10000,
+                  validity_days: 30,
+                  milestone_slot: null,
+                  eligible_menu_item_ids: null,
+                  birthday_days_before: 0,
+                  birthday_days_after: 7,
+                  priority: 15,
+                  is_active: true,
+                  starts_at: null,
+                  ends_at: null,
+                  description: null,
+                });
+              }}
+              className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-pos-primary px-4 text-xs font-extrabold text-white"
+            >
+              <Plus className="h-4 w-4" /> Add Offer
+            </button>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {rules.map((r) => (
+              <div
+                key={r.id}
+                className="flex flex-col justify-between gap-3 rounded-[14px] border border-pos-border bg-pos-surface p-4 shadow-sm"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="rounded-full bg-pos-bg px-2 py-0.5 text-[10px] font-bold uppercase text-pos-muted">
+                      {r.offer_type.replace("_", " ")}
+                      {r.milestone_slot ? ` #${r.milestone_slot}` : ""}
                     </span>
-                    <p className="mt-1 truncate w-full text-xs font-bold text-pos-ink">{cpn.label}</p>
-                    <span
-                      className={`mt-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
-                        eff === "unused"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-rose-100 text-rose-800"
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const updated = { ...r, is_active: !r.is_active, updated_at: new Date().toISOString() };
+                        await getPosLocalDb().offer_rules.put(updated);
+                        await enqueueEntitySync(
+                          "offer_rule",
+                          "upsert",
+                          updated as unknown as Record<string, unknown>
+                        );
+                        await refreshSyncStatus();
+                        void triggerSync();
+                        bumpRevision();
+                      }}
+                      className={`h-8 rounded-[8px] px-3 text-[11px] font-extrabold ${
+                        r.is_active
+                          ? "bg-pos-primary text-white"
+                          : "border border-pos-border bg-pos-bg text-pos-muted"
                       }`}
                     >
-                      {eff === "unused" ? "Ready" : eff}
-                    </span>
-                    {eff === "unused" && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await disableCouponLocal(cpn.id);
-                          await refreshSyncStatus();
-                          void triggerSync();
-                          bumpRevision();
-                        }}
-                        className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-pos-danger"
-                      >
-                        <Ban className="h-3 w-3" /> Cancel
-                      </button>
-                    )}
+                      {r.is_active ? "ON" : "OFF"}
+                    </button>
                   </div>
-                );
-              })}
+                  <p className="mt-2 text-sm font-extrabold text-pos-ink">{r.name}</p>
+                  <p className="mt-0.5 text-xs font-semibold text-pos-primary">
+                    {r.discount_type === "percent"
+                      ? `${r.discount_value / 100}% Off`
+                      : r.discount_type === "flat"
+                        ? `${formatInr(r.discount_value)} Off`
+                        : "1 Free Juice"}
+                    {r.min_bill_paise > 0 ? ` · Min ${formatInr(r.min_bill_paise)}` : ""}
+                    {r.max_discount_paise ? ` · Max ${formatInr(r.max_discount_paise)}` : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewRule(false);
+                    setEditingRule(r);
+                  }}
+                  className="inline-flex h-9 w-fit items-center gap-1 rounded-[8px] border border-pos-border bg-pos-bg px-3 text-xs font-bold text-pos-ink"
+                >
+                  <Edit3 className="h-3.5 w-3.5" /> Edit
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Edit / Create Offer Rule Modal */}
+      {editingRule && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-pos-ink/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveRule}
+            className="w-full max-w-sm space-y-3 rounded-[14px] border border-pos-border bg-pos-surface p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-pos-border pb-2.5">
+              <h2 className="text-base font-bold">{isNewRule ? "New Offer Rule" : "Edit Offer Rule"}</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRule(null);
+                  setIsNewRule(false);
+                }}
+                aria-label="Close"
+                className="flex h-8 w-8 items-center justify-center rounded border border-pos-border"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-          )}
+            <label className="block text-xs font-bold">
+              Offer Name
+              <input
+                required
+                value={editingRule.name}
+                onChange={(e) => setEditingRule({ ...editingRule, name: e.target.value })}
+                placeholder="e.g. Weekend 15% Off"
+                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-3 text-xs"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="font-bold">
+                Discount Type
+                <select
+                  value={editingRule.discount_type}
+                  onChange={(e) =>
+                    setEditingRule({
+                      ...editingRule,
+                      discount_type: e.target.value as OfferRuleRecord["discount_type"],
+                    })
+                  }
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2"
+                >
+                  <option value="percent">% Off</option>
+                  <option value="flat">₹ Off</option>
+                  <option value="free_item">Free Juice</option>
+                </select>
+              </label>
+              {editingRule.discount_type !== "free_item" && (
+                <label className="font-bold">
+                  Value ({editingRule.discount_type === "percent" ? "%" : "₹"})
+                  <input
+                    type="number"
+                    min="1"
+                    value={
+                      editingRule.discount_type === "percent"
+                        ? editingRule.discount_value / 100
+                        : editingRule.discount_value / 100
+                    }
+                    onChange={(e) =>
+                      setEditingRule({
+                        ...editingRule,
+                        discount_value: Math.round(Number(e.target.value || 0) * 100),
+                      })
+                    }
+                    className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 tabular-nums"
+                  />
+                </label>
+              )}
+              <label className="font-bold">
+                Min Bill (₹)
+                <input
+                  type="number"
+                  min="0"
+                  value={editingRule.min_bill_paise / 100}
+                  onChange={(e) =>
+                    setEditingRule({
+                      ...editingRule,
+                      min_bill_paise: rupeesToPaise(Number(e.target.value || 0)),
+                    })
+                  }
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 tabular-nums"
+                />
+              </label>
+              <label className="font-bold">
+                Max Discount (₹)
+                <input
+                  type="number"
+                  min="0"
+                  value={editingRule.max_discount_paise ? editingRule.max_discount_paise / 100 : ""}
+                  placeholder="No cap"
+                  onChange={(e) =>
+                    setEditingRule({
+                      ...editingRule,
+                      max_discount_paise: e.target.value
+                        ? rupeesToPaise(Number(e.target.value))
+                        : null,
+                    })
+                  }
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 tabular-nums"
+                />
+              </label>
+              <label className="font-bold">
+                Valid Days
+                <input
+                  type="number"
+                  min="1"
+                  max="365"
+                  value={editingRule.validity_days}
+                  onChange={(e) =>
+                    setEditingRule({ ...editingRule, validity_days: Number(e.target.value || 30) })
+                  }
+                  className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 tabular-nums"
+                />
+              </label>
+              {editingRule.offer_type === "sticker_milestone" && (
+                <label className="font-bold">
+                  Sticker Slot #
+                  <input
+                    type="number"
+                    min="1"
+                    max="30"
+                    value={editingRule.milestone_slot ?? ""}
+                    onChange={(e) =>
+                      setEditingRule({
+                        ...editingRule,
+                        milestone_slot: Number(e.target.value || 1),
+                      })
+                    }
+                    className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 tabular-nums"
+                  />
+                </label>
+              )}
+            </div>
+            <button
+              type="submit"
+              className="h-11 w-full rounded-[10px] bg-pos-primary text-xs font-extrabold text-white"
+            >
+              Save Offer
+            </button>
+          </form>
         </div>
-      </section>
+      )}
     </main>
   );
 }

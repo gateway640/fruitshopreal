@@ -2,20 +2,32 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, Download, Lock, LogIn, Star, Store } from "lucide-react";
+import { Check, Cloud, Download, Lock, LogIn, LogOut, RefreshCw, Star, Store } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
 import { rupeesToPaise } from "@/lib/domain/money";
 import { hashAdminPinOffline } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
 import { enqueueEntitySync } from "@/lib/offline/repository";
 import { exportLocalBackupJson } from "@/lib/offline/sync-engine";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { ShopSettingsRecord } from "@/lib/types/domain";
 
 export default function AdminSettingsPage() {
-  const { ready, authRequired, refreshPinStatus, refreshSyncStatus, triggerSync, bumpRevision } = usePos();
+  const {
+    ready,
+    isOnline,
+    authRequired,
+    syncStatus,
+    hasPinConfigured,
+    refreshPinStatus,
+    refreshSyncStatus,
+    triggerSync,
+    bumpRevision,
+  } = usePos();
   const [form, setForm] = useState<ShopSettingsRecord | null>(null);
   const [newPin, setNewPin] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -29,6 +41,12 @@ export default function AdminSettingsPage() {
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
+    setErrorMsg(null);
+    setNotice(null);
+    if (form.gst_mode === "regular" && !form.gstin?.trim()) {
+      setErrorMsg("Enter your GSTIN for Regular GST mode, or switch to Composition scheme.");
+      return;
+    }
     const updated = { ...form, updated_at: new Date().toISOString() };
     await getPosLocalDb().shop_settings.put(updated);
     await enqueueEntitySync("shop_settings", "upsert", updated as unknown as Record<string, unknown>);
@@ -40,8 +58,9 @@ export default function AdminSettingsPage() {
 
   async function handleSetPin(e: React.FormEvent) {
     e.preventDefault();
+    setErrorMsg(null);
     if (!/^\d{4,6}$/.test(newPin)) {
-      setNotice("Enter a 4 to 6 digit number PIN.");
+      setErrorMsg("Enter a 4 to 6 digit number PIN.");
       return;
     }
     const hash = await hashAdminPinOffline(newPin);
@@ -49,6 +68,22 @@ export default function AdminSettingsPage() {
     setNewPin("");
     await refreshPinStatus();
     setNotice("Shop lock PIN updated!");
+  }
+
+  async function handleRemovePin() {
+    if (!window.confirm("Remove the offline screen lock PIN?")) return;
+    await getPosLocalDb().sync_meta.delete("admin_pin_hash");
+    await refreshPinStatus();
+    setNotice("Screen lock PIN removed.");
+  }
+
+  async function handleSignOut() {
+    if (!window.confirm("Sign out owner cloud sync session?")) return;
+    try {
+      await createSupabaseBrowserClient().auth.signOut();
+    } catch {}
+    void triggerSync();
+    setNotice("Signed out. Billing still works offline.");
   }
 
   async function handleBackup() {
@@ -71,14 +106,22 @@ export default function AdminSettingsPage() {
           <h1 className="text-xl font-extrabold text-pos-ink">Shop Settings</h1>
           <p className="text-xs text-pos-muted">Update your shop name, UPI ID, and stamp card rules.</p>
         </div>
-        <div className="flex gap-2">
-          {authRequired && (
+        <div className="flex flex-wrap gap-2">
+          {authRequired ? (
             <Link
               href="/admin/login"
               className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-pos-ink px-3.5 text-xs font-bold text-white"
             >
               <LogIn className="h-4 w-4" /> Owner Sign In
             </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-pos-border bg-pos-surface px-3.5 text-xs font-bold text-pos-ink"
+            >
+              <LogOut className="h-4 w-4" /> Sign Out
+            </button>
           )}
           <button
             type="button"
@@ -95,6 +138,42 @@ export default function AdminSettingsPage() {
           {notice}
         </p>
       )}
+      {errorMsg && (
+        <p className="rounded-[10px] bg-pos-danger-bg px-3.5 py-2.5 text-xs font-bold text-pos-danger">
+          {errorMsg}
+        </p>
+      )}
+
+      {/* Cloud Sync Status Strip */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-pos-border bg-pos-surface p-4 text-xs shadow-sm">
+        <div className="flex items-center gap-2.5">
+          <Cloud className={`h-5 w-5 ${isOnline && !authRequired ? "text-pos-primary" : "text-pos-warning"}`} />
+          <div>
+            <p className="font-extrabold text-pos-ink">
+              {!isOnline
+                ? "Offline — changes saved on this device"
+                : authRequired
+                  ? "Sign in needed for cloud sync"
+                  : `Cloud Sync Active · ${syncStatus.pendingCount} pending${
+                      syncStatus.failedCount > 0 ? ` · ${syncStatus.failedCount} failed` : ""
+                    }`}
+            </p>
+            <p className="text-[11px] text-pos-muted">
+              {syncStatus.lastSyncedAt
+                ? `Last synced ${new Date(syncStatus.lastSyncedAt).toLocaleString("en-IN")}`
+                : "Not synced yet in this browser"}
+              {syncStatus.lastError ? ` · Error: ${syncStatus.lastError}` : ""}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void triggerSync()}
+          className="inline-flex h-10 items-center gap-1.5 rounded-[10px] border border-pos-border bg-pos-bg px-3.5 font-bold text-pos-ink"
+        >
+          <RefreshCw className="h-4 w-4" /> Sync Now
+        </button>
+      </section>
 
       <form onSubmit={handleSave} className="space-y-4">
         {/* Card 1: Shop Details */}
@@ -297,6 +376,15 @@ export default function AdminSettingsPage() {
           <button type="submit" className="h-11 rounded-[10px] bg-pos-ink px-5 text-xs font-extrabold text-white">
             Set PIN
           </button>
+          {hasPinConfigured && (
+            <button
+              type="button"
+              onClick={() => void handleRemovePin()}
+              className="h-11 rounded-[10px] border border-pos-danger/40 bg-pos-danger-bg px-3 text-xs font-bold text-pos-danger"
+            >
+              Remove
+            </button>
+          )}
         </div>
       </form>
     </main>

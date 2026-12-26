@@ -5,6 +5,8 @@ import { FloatingActions } from "@/components/customer/FloatingActions";
 import { SwRegister } from "@/components/shared/SwRegister";
 import { getPublicShopInfo } from "@/lib/queries/public-data";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   manifest: "/manifest-customer.webmanifest",
 };

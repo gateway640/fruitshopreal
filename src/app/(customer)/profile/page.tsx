@@ -12,31 +12,49 @@ export default function CustomerProfilePage() {
   const router = useRouter();
   const { data, loading, refreshing, refresh } = useCustomerMe();
   const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [birthdayDraft, setBirthdayDraft] = useState<string | null>(null);
+  const [consentDraft, setConsentDraft] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const auth = Boolean(data?.authenticated && data?.customer);
   const name = nameDraft ?? data?.customer?.name ?? "";
   const phone = data?.customer?.phone ?? "";
+  const birthday = birthdayDraft ?? data?.customer?.birthday ?? "";
+  const consentOffers = consentDraft ?? Boolean(data?.customer?.consent_offers);
   const bills = data?.bills ?? [];
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    setSaving(true);
     setMsg(null);
     setErr(null);
-    const res = await fetch("/api/customer/profile", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name.trim() }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setErr(json.error ?? "Update failed");
-    } else {
-      setMsg("Saved.");
-      setNameDraft(null);
-      broadcastSyncPulse("customer_profile");
-      await refresh();
+    try {
+      const res = await fetch("/api/customer/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          birthday: birthday || "",
+          consentOffers,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setErr(json.error ?? "Update failed");
+      } else {
+        setMsg("Profile saved.");
+        setNameDraft(null);
+        setBirthdayDraft(null);
+        setConsentDraft(null);
+        broadcastSyncPulse("customer_profile");
+        await refresh();
+      }
+    } catch {
+      setErr("Network error. Please try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -115,13 +133,32 @@ export default function CustomerProfilePage() {
             className="h-12 rounded-2xl border-2 border-berry-ink/10 bg-cream px-3 text-sm font-bold text-berry-ink/70 tabular-nums"
           />
         </label>
+        <label className="flex flex-col gap-1 text-xs font-extrabold">
+          Birthday (optional — for birthday treats)
+          <input
+            type="date"
+            value={birthday}
+            onChange={(e) => setBirthdayDraft(e.target.value)}
+            className="h-12 rounded-2xl border-2 border-berry-ink/15 px-3 text-sm font-bold"
+          />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-cream px-3.5 py-3 text-xs font-extrabold text-berry-ink">
+          <span>Receive offer messages on WhatsApp</span>
+          <input
+            type="checkbox"
+            checked={consentOffers}
+            onChange={(e) => setConsentDraft(e.target.checked)}
+            className="h-5 w-5 accent-grape"
+          />
+        </label>
         {msg && <p className="rounded-xl bg-lime/20 px-3 py-2 text-xs font-bold text-[#28470F]">{msg}</p>}
         {err && <p className="rounded-xl bg-pos-danger-bg px-3 py-2 text-xs font-bold text-pos-danger">{err}</p>}
         <button
           type="submit"
-          className="btn-chunky btn-chunky-mango min-h-[48px] rounded-2xl font-display text-base font-bold"
+          disabled={saving}
+          className="btn-chunky btn-chunky-mango min-h-[48px] rounded-2xl font-display text-base font-bold disabled:opacity-60"
         >
-          Save name
+          {saving ? "Saving..." : "Save changes"}
         </button>
       </form>
 

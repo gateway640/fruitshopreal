@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { getPublicShopInfo } from "@/lib/queries/public-data";
 
+export const dynamic = "force-dynamic";
+
 export default async function PrivacyPage() {
   const shop = await getPublicShopInfo();
   return (

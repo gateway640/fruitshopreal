@@ -5,9 +5,10 @@ import { Cake, Clock, MessageCircle, Search, Star, Users } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
 import { buildWhatsAppUrl, interpolateTemplate } from "@/lib/domain/whatsapp";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
+import { getIstDateString } from "@/lib/domain/numbering";
 import { getPosLocalDb } from "@/lib/offline/db";
 import { enqueueEntitySync } from "@/lib/offline/repository";
-import type { CustomerRecord, MessageTemplateRecord, ShopSettingsRecord } from "@/lib/types/domain";
+import type { CustomerRecord, MessageLogRecord, MessageTemplateRecord, ShopSettingsRecord } from "@/lib/types/domain";
 
 const AUDIENCES = [
   { id: "all", label: "All Customers", icon: Users, desc: "Everyone with a phone" },
@@ -21,6 +22,7 @@ export default function AdminMessagesPage() {
   const [settings, setSettings] = useState<ShopSettingsRecord | null>(null);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [templates, setTemplates] = useState<MessageTemplateRecord[]>([]);
+  const [logs, setLogs] = useState<MessageLogRecord[]>([]);
 
   const [audience, setAudience] = useState<"all" | "inactive_15" | "one_short" | "birthday">("all");
   const [search, setSearch] = useState("");
@@ -32,10 +34,11 @@ export default function AdminMessagesPage() {
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
-    const [s, c, t] = await Promise.all([
+    const [s, c, t, lg] = await Promise.all([
       db.shop_settings.get(1),
       db.customers.toArray(),
       db.message_templates.toArray(),
+      db.message_log.toArray(),
     ]);
     setSettings(s ?? null);
     setCustomers(
@@ -44,9 +47,21 @@ export default function AdminMessagesPage() {
         .sort((a, b) => b.total_visits - a.total_visits)
     );
     setTemplates(t);
+    setLogs(lg);
     setLoadedAtMs(Date.now());
     if (!templateId && t[0]) setTemplateId(t[0].id);
   }, [templateId]);
+
+  const todayPrefix = loadedAtMs > 0 ? getIstDateString(new Date(loadedAtMs)) : getIstDateString();
+  const openedTodayByCustId = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of logs) {
+      if (l.status === "opened" && getIstDateString(new Date(l.opened_at)) === todayPrefix) {
+        set.add(l.customer_id);
+      }
+    }
+    return set;
+  }, [logs, todayPrefix]);
 
   useEffect(() => {
     if (!ready) return;
@@ -181,6 +196,9 @@ export default function AdminMessagesPage() {
             <span className="text-sm font-extrabold text-pos-ink">
               Customers ({targetCustomers.length})
             </span>
+            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+              Opened today: {openedTodayByCustId.size}
+            </span>
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-pos-muted">
               <input
                 type="checkbox"
@@ -230,6 +248,16 @@ export default function AdminMessagesPage() {
                       <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
                         ⭐ {c.current_stickers}/{boardSize}
                       </span>
+                      {openedTodayByCustId.has(c.id) && (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          Opened today
+                        </span>
+                      )}
+                      {!c.consent_offers && (
+                        <span className="rounded-full bg-pos-bg px-2 py-0.5 text-[10px] font-semibold text-pos-muted">
+                          No opt-in
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 rounded-[8px] bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900 line-clamp-2">
                       {text}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, IndianRupee, Lock, Plus } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
 import { formatInr, rupeesToPaise } from "@/lib/domain/money";
@@ -14,15 +14,18 @@ export default function AdminClosingPage() {
   const today = getIstDateString();
   const [openingCash, setOpeningCash] = useState("500");
   const [countedCash, setCountedCash] = useState("");
+  const openingEditedRef = useRef(false);
 
   const [expAmt, setExpAmt] = useState("");
   const [expCat, setExpCat] = useState("Ice");
+  const [expMethod, setExpMethod] = useState<"cash" | "upi">("cash");
   const [expNote, setExpNote] = useState("");
 
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [closings, setClosings] = useState<DayClosingRecord[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
@@ -32,7 +35,9 @@ export default function AdminClosingPage() {
       db.expenses.where("business_date").equals(today).toArray(),
       db.day_closings.orderBy("business_date").reverse().toArray(),
     ]);
-    if (s) setOpeningCash(String(s.opening_cash_default_paise / 100));
+    if (s && !openingEditedRef.current) {
+      setOpeningCash(String(s.opening_cash_default_paise / 100));
+    }
     setPayments(p);
     setExpenses(e);
     setClosings(c);
@@ -63,19 +68,27 @@ export default function AdminClosingPage() {
   const expectedPaise = openingPaise + cashSales - cashRefunds - cashExpenses;
   const countedPaise = countedCash !== "" ? rupeesToPaise(Number(countedCash)) : null;
   const diffPaise = countedPaise !== null ? countedPaise - expectedPaise : null;
-  const alreadyClosed = closings.some((c) => c.business_date === today);
+  const todayClosing = closings.find((c) => c.business_date === today) ?? null;
+  const alreadyClosed = Boolean(todayClosing);
 
   async function handleExpense(e: React.FormEvent) {
     e.preventDefault();
+    setErrorMsg(null);
+    const amt = Number(expAmt);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setErrorMsg("Enter an expense amount above ₹0.");
+      return;
+    }
     await addExpenseLocal({
       businessDate: today,
       category: expCat,
-      amountPaise: rupeesToPaise(Number(expAmt)),
-      method: "cash",
+      amountPaise: rupeesToPaise(amt),
+      method: expMethod,
       note: expNote || expCat,
     });
     setExpAmt("");
     setExpNote("");
+    setNotice("Expense recorded.");
     await refreshSyncStatus();
     void triggerSync();
     bumpRevision();
@@ -83,7 +96,8 @@ export default function AdminClosingPage() {
 
   async function handleCloseDay(e: React.FormEvent) {
     e.preventDefault();
-    if (!window.confirm(`Close shop for ${today}?`)) return;
+    setErrorMsg(null);
+    if (!window.confirm(`Close shop for ${today}? Closed days are locked and kept permanently.`)) return;
     try {
       await closeDayLocal({
         businessDate: today,
@@ -97,7 +111,7 @@ export default function AdminClosingPage() {
       void triggerSync();
       bumpRevision();
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not close day.");
+      setErrorMsg(err instanceof Error ? err.message : "Could not close day.");
     }
   }
 
@@ -115,9 +129,35 @@ export default function AdminClosingPage() {
           {notice}
         </p>
       )}
+      {errorMsg && (
+        <p className="rounded-[10px] bg-pos-danger-bg px-3.5 py-2.5 text-xs font-bold text-pos-danger">
+          {errorMsg}
+        </p>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-2">
-        {/* Money Calculation Form */}
+        {/* Money Calculation Form OR Locked Closed Summary */}
+        {todayClosing ? (
+          <section className="rounded-[18px] border-2 border-emerald-300 bg-emerald-50/40 p-5 space-y-3 shadow-sm">
+            <div className="flex items-center gap-2 text-emerald-800">
+              <CheckCircle2 className="h-6 w-6 text-emerald-600" />
+              <h2 className="text-lg font-black">Today&apos;s Shop Is Closed</h2>
+            </div>
+            <div className="space-y-2 rounded-[12px] border border-emerald-200 bg-white p-4 text-xs font-bold tabular-nums">
+              <div className="flex justify-between"><span className="text-pos-muted">Opening Cash</span><span>{formatInr(todayClosing.opening_cash_paise, { showZeroDecimals: true })}</span></div>
+              <div className="flex justify-between text-emerald-700"><span>Cash Sales</span><span>+{formatInr(todayClosing.cash_sales_paise, { showZeroDecimals: true })}</span></div>
+              <div className="flex justify-between text-rose-700"><span>Cash Expenses &amp; Refunds</span><span>−{formatInr(todayClosing.cash_expenses_paise + todayClosing.cash_refunds_paise, { showZeroDecimals: true })}</span></div>
+              <div className="flex justify-between border-t border-pos-border pt-2 text-sm"><span>Expected Cash</span><span>{formatInr(todayClosing.expected_cash_paise, { showZeroDecimals: true })}</span></div>
+              <div className="flex justify-between text-sm"><span>Counted Cash</span><span>{formatInr(todayClosing.counted_cash_paise, { showZeroDecimals: true })}</span></div>
+              <div className={`flex justify-between text-sm ${todayClosing.difference_paise < 0 ? "text-pos-danger" : "text-emerald-700"}`}>
+                <span>Difference</span><span>{formatInr(todayClosing.difference_paise, { showZeroDecimals: true })}</span>
+              </div>
+              <div className="flex justify-between border-t border-pos-border pt-2 text-sky-800">
+                <span>UPI Sales</span><span>{formatInr(todayClosing.upi_sales_paise, { showZeroDecimals: true })}</span>
+              </div>
+            </div>
+          </section>
+        ) : (
         <form
           onSubmit={handleCloseDay}
           className="rounded-[18px] border border-pos-border bg-pos-surface p-5 space-y-4 shadow-sm"
@@ -134,7 +174,10 @@ export default function AdminClosingPage() {
                 type="number"
                 disabled={alreadyClosed}
                 value={openingCash}
-                onChange={(e) => setOpeningCash(e.target.value)}
+                onChange={(e) => {
+                  openingEditedRef.current = true;
+                  setOpeningCash(e.target.value);
+                }}
                 className="h-10 w-28 rounded-[8px] border border-pos-border bg-white px-2.5 text-right font-black tabular-nums"
               />
             </label>
@@ -196,6 +239,7 @@ export default function AdminClosingPage() {
             {alreadyClosed ? "Shop Already Closed Today" : "Close Today's Shop"}
           </button>
         </form>
+        )}
 
         {/* Expenses / Money Spent */}
         <div className="space-y-4">
@@ -208,13 +252,13 @@ export default function AdminClosingPage() {
               Add Money Spent (Expenses)
             </h2>
             <p className="text-xs text-pos-muted">
-              Did you pay for ice, cups, or fruits from the drawer? Record it here.
+              Only Cash expenses reduce expected cash in the drawer.
             </p>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-3 gap-2">
               <select
                 value={expCat}
                 onChange={(e) => setExpCat(e.target.value)}
-                className="h-11 rounded-[10px] border border-pos-border bg-pos-bg px-3 text-xs font-black"
+                className="h-11 rounded-[10px] border border-pos-border bg-pos-bg px-2.5 text-xs font-black"
               >
                 <option>Ice</option>
                 <option>Cups &amp; Straws</option>
@@ -222,9 +266,18 @@ export default function AdminClosingPage() {
                 <option>Cleaning</option>
                 <option>Other</option>
               </select>
+              <select
+                value={expMethod}
+                onChange={(e) => setExpMethod(e.target.value as "cash" | "upi")}
+                className="h-11 rounded-[10px] border border-pos-border bg-pos-bg px-2.5 text-xs font-black"
+              >
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+              </select>
               <input
                 required
                 type="number"
+                min="1"
                 step="1"
                 placeholder="Amount ₹"
                 value={expAmt}
@@ -258,6 +311,9 @@ export default function AdminClosingPage() {
                   <li key={ex.id} className="flex justify-between py-2.5 tabular-nums">
                     <span className="font-bold">
                       {ex.category} {ex.note && ex.note !== ex.category ? `· ${ex.note}` : ""}
+                      <span className="ml-2 rounded bg-pos-bg px-1.5 py-0.5 text-[10px] uppercase text-pos-muted">
+                        {ex.method}
+                      </span>
                     </span>
                     <span className="font-black text-pos-danger">−{formatInr(ex.amount_paise)}</span>
                   </li>

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import {
   CreditCard,
+  Edit3,
   Gift,
   Heart,
   KeyRound,
@@ -15,20 +16,25 @@ import {
   RefreshCw,
   Search,
   Star,
+  TicketPercent,
+  Trash2,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
 import { formatInr } from "@/lib/domain/money";
 import { getPosLocalDb } from "@/lib/offline/db";
 import {
   createCustomerLocal,
+  enqueueEntitySync,
   issueReplacementCardLocal,
   mergeCustomersLocal,
 } from "@/lib/offline/repository";
 import type {
   BillLineRecord,
   BillRecord,
+  CouponRecord,
   CustomerCardRecord,
   CustomerRecord,
   RewardRecord,
@@ -66,8 +72,10 @@ export default function AdminCustomersPage() {
   const [bills, setBills] = useState<BillRecord[]>([]);
   const [billLines, setBillLines] = useState<BillLineRecord[]>([]);
   const [rewards, setRewards] = useState<RewardRecord[]>([]);
+  const [coupons, setCoupons] = useState<CouponRecord[]>([]);
 
   const [search, setSearch] = useState("");
+  const [filterChip, setFilterChip] = useState<"all" | "reward" | "card">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [addName, setAddName] = useState("");
   const [addPhone, setAddPhone] = useState("");
@@ -76,16 +84,19 @@ export default function AdminCustomersPage() {
   const [loadedAtMs, setLoadedAtMs] = useState(0);
   const [setupCodeResult, setSetupCodeResult] = useState<string | null>(null);
   const [mergeTargetId, setMergeTargetId] = useState("");
+  const [resetPinInput, setResetPinInput] = useState("");
+  const [editingCust, setEditingCust] = useState<CustomerRecord | null>(null);
 
   const load = useCallback(async () => {
     const db = getPosLocalDb();
-    const [s, c, cd, b, bl, r] = await Promise.all([
+    const [s, c, cd, b, bl, r, cp] = await Promise.all([
       db.shop_settings.get(1),
       db.customers.toArray(),
       db.customer_cards.toArray(),
       db.bills.toArray(),
       db.bill_lines.toArray(),
       db.rewards.toArray(),
+      db.coupons.toArray(),
     ]);
     setSettings(s ?? null);
     setCustomers(c.filter((x) => x.status === "active").sort((x, y) => y.total_visits - x.total_visits));
@@ -93,6 +104,7 @@ export default function AdminCustomersPage() {
     setBills(b);
     setBillLines(bl);
     setRewards(r);
+    setCoupons(cp);
     setLoadedAtMs(Date.now());
   }, []);
 
@@ -106,9 +118,22 @@ export default function AdminCustomersPage() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return customers;
-    return customers.filter((c) => c.name.toLowerCase().includes(q) || (c.phone ?? "").includes(q));
-  }, [customers, search]);
+    return customers.filter((c) => {
+      if (q && !c.name.toLowerCase().includes(q) && !(c.phone ?? "").includes(q)) return false;
+      if (filterChip === "reward") {
+        return rewards.some(
+          (r) =>
+            r.customer_id === c.id &&
+            r.status === "ready" &&
+            (loadedAtMs === 0 || new Date(r.expires_at).getTime() >= loadedAtMs)
+        );
+      }
+      if (filterChip === "card") {
+        return cards.some((cd) => cd.customer_id === c.id && cd.status === "active");
+      }
+      return true;
+    });
+  }, [customers, search, filterChip, rewards, cards, loadedAtMs]);
 
   const selected = customers.find((c) => c.id === selectedId) ?? null;
   const activeCard = selected
@@ -129,6 +154,14 @@ export default function AdminCustomersPage() {
           r.customer_id === selected.id &&
           r.status === "ready" &&
           (loadedAtMs === 0 || new Date(r.expires_at).getTime() >= loadedAtMs)
+      )
+    : [];
+  const custClaimedCoupons = selected
+    ? coupons.filter(
+        (c) =>
+          c.claimed_by_customer_id === selected.id &&
+          c.status === "unused" &&
+          (loadedAtMs === 0 || new Date(c.expires_at).getTime() >= loadedAtMs)
       )
     : [];
 
@@ -194,6 +227,70 @@ export default function AdminCustomersPage() {
     } catch {
       setErrorMsg("Connect to the internet and sign in to issue a setup code.");
     }
+  }
+
+  async function handleSaveEditCustomer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingCust || !editingCust.name.trim()) return;
+    setErrorMsg(null);
+    const updated: CustomerRecord = {
+      ...editingCust,
+      name: editingCust.name.trim(),
+      phone: editingCust.phone?.trim() || null,
+      birthday: editingCust.birthday || null,
+      consent_updated_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    await getPosLocalDb().customers.put(updated);
+    await enqueueEntitySync("customer", "upsert", updated as unknown as Record<string, unknown>);
+    setEditingCust(null);
+    setNotice(`Updated ${updated.name}.`);
+    await refreshSyncStatus();
+    void triggerSync();
+    bumpRevision();
+  }
+
+  async function handleResetPin(customerId: string) {
+    if (!/^\d{4}$/.test(resetPinInput)) {
+      setErrorMsg("Enter a 4-digit PIN.");
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/pos/customers/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerId, newPin: resetPinInput }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setErrorMsg(json.error ?? "Could not reset PIN.");
+        return;
+      }
+      setResetPinInput("");
+      setNotice("Customer web PIN updated!");
+    } catch {
+      setErrorMsg("Connect & sign in online to reset a web PIN.");
+    }
+  }
+
+  async function handleArchiveCustomer(cust: CustomerRecord) {
+    if (!window.confirm(`Archive "${cust.name}"? Past bills remain intact for records.`)) return;
+    const updated: CustomerRecord = {
+      ...cust,
+      status: "deleted",
+      phone: null,
+      consent_offers: false,
+      has_web_login: false,
+      updated_at: new Date().toISOString(),
+    };
+    await getPosLocalDb().customers.put(updated);
+    await enqueueEntitySync("customer", "upsert", updated as unknown as Record<string, unknown>);
+    setSelectedId(null);
+    setNotice(`Archived "${cust.name}".`);
+    await refreshSyncStatus();
+    void triggerSync();
+    bumpRevision();
   }
 
   async function handleMerge() {
@@ -271,6 +368,27 @@ export default function AdminCustomersPage() {
               Add Customer
             </button>
           </form>
+
+          <div className="flex gap-1.5">
+            {[
+              { id: "all", label: "All" },
+              { id: "reward", label: "Reward Ready" },
+              { id: "card", label: "QR Card" },
+            ].map((ch) => (
+              <button
+                key={ch.id}
+                type="button"
+                onClick={() => setFilterChip(ch.id as "all" | "reward" | "card")}
+                className={`h-8 rounded-full px-3 text-[11px] font-bold ${
+                  filterChip === ch.id
+                    ? "bg-pos-primary text-white"
+                    : "border border-pos-border bg-pos-surface text-pos-muted"
+                }`}
+              >
+                {ch.label}
+              </button>
+            ))}
+          </div>
 
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-pos-muted" />
@@ -370,13 +488,29 @@ export default function AdminCustomersPage() {
                   </div>
                   <div>
                     <h2 className="text-xl font-extrabold text-pos-ink">{selected.name}</h2>
-                    <p className="mt-0.5 flex items-center gap-1.5 text-xs font-semibold text-pos-muted tabular-nums">
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-pos-muted tabular-nums">
                       <Phone className="h-3.5 w-3.5" />
                       {selected.phone ?? "No phone number"}
+                      {selected.consent_offers ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          WA Opt-in
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-pos-bg px-2 py-0.5 text-[10px] font-bold text-pos-muted">
+                          No WA promo
+                        </span>
+                      )}
                     </p>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingCust(selected)}
+                    className="inline-flex h-10 items-center gap-1 rounded-[10px] border border-pos-border bg-pos-bg px-3 text-xs font-bold text-pos-ink"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Edit
+                  </button>
                   {custRewards.length > 0 && (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1.5 text-xs font-extrabold text-amber-800">
                       <Gift className="h-4 w-4" />
@@ -422,6 +556,25 @@ export default function AdminCustomersPage() {
                   </p>
                 </div>
               </div>
+
+              {/* Claimed VIP Gift Stickers */}
+              {custClaimedCoupons.length > 0 && (
+                <div className="no-print flex flex-wrap gap-2">
+                  {custClaimedCoupons.map((cpn) => (
+                    <span
+                      key={cpn.id}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900"
+                    >
+                      <TicketPercent className="h-3.5 w-3.5 text-amber-600" />
+                      {cpn.label} (
+                      {cpn.discount_type === "percent"
+                        ? `${cpn.discount_value / 100}% off`
+                        : `${formatInr(cpn.discount_value)} off`}
+                      )
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {/* Visual Stamp Board */}
               <div className="no-print rounded-[12px] border border-pos-border bg-pos-bg p-4">
@@ -483,6 +636,12 @@ export default function AdminCustomersPage() {
                   <button
                     type="button"
                     onClick={async () => {
+                      if (
+                        activeCard &&
+                        !window.confirm(`Block old card and issue a new QR card for ${selected.name}?`)
+                      ) {
+                        return;
+                      }
                       await issueReplacementCardLocal(selected.id, "Issued from customer profile");
                       setNotice(`New QR card ready for ${selected.name}.`);
                       await refreshSyncStatus();
@@ -496,50 +655,81 @@ export default function AdminCustomersPage() {
                 </div>
               </div>
 
-              {/* Account Tools (Setup Code for web login & Duplicate Merge) */}
+              {/* Account Tools (Setup Code, PIN Reset, Merge, Archive) */}
               <details className="no-print rounded-[12px] border border-pos-border bg-pos-bg p-3 text-xs">
                 <summary className="cursor-pointer font-bold text-pos-ink">
-                  Account tools (Web setup code &amp; Merge duplicates)
+                  Account tools (Setup code, Reset PIN, Merge &amp; Archive)
                 </summary>
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  {!selected.has_web_login && selected.phone && (
+                <div className="mt-3 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!selected.has_web_login && selected.phone && (
+                      <button
+                        type="button"
+                        onClick={() => void handleIssueSetupCode(selected.id)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-pos-ink px-3 text-xs font-bold text-white"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Issue Web Setup Code
+                      </button>
+                    )}
+                    {setupCodeResult && (
+                      <span className="rounded bg-amber-100 px-2.5 py-1 font-mono text-xs font-black tracking-widest text-amber-900">
+                        {setupCodeResult}
+                      </span>
+                    )}
+                    {selected.phone && (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={resetPinInput}
+                          onChange={(e) => setResetPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                          placeholder="New 4-digit PIN"
+                          className="h-9 w-32 rounded-[8px] border border-pos-border bg-white px-2.5 text-xs tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleResetPin(selected.id)}
+                          className="h-9 rounded-[8px] border border-pos-border bg-white px-3 font-bold text-pos-ink"
+                        >
+                          Reset PIN
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-pos-border pt-2.5">
+                    <div className="flex flex-1 flex-wrap items-center gap-2 min-w-[220px]">
+                      <select
+                        value={mergeTargetId}
+                        onChange={(e) => setMergeTargetId(e.target.value)}
+                        className="h-9 flex-1 rounded-[8px] border border-pos-border bg-white px-2 text-xs"
+                      >
+                        <option value="">Merge duplicate into {selected.name}...</option>
+                        {customers
+                          .filter((c) => c.id !== selected.id)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.phone ?? "Card"})
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!mergeTargetId}
+                        onClick={() => void handleMerge()}
+                        className="inline-flex h-9 items-center gap-1 rounded-[8px] border border-pos-danger/40 bg-pos-danger-bg px-3 font-bold text-pos-danger disabled:opacity-50"
+                      >
+                        <Merge className="h-3.5 w-3.5" />
+                        Merge
+                      </button>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => void handleIssueSetupCode(selected.id)}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-pos-ink px-3 text-xs font-bold text-white"
+                      onClick={() => void handleArchiveCustomer(selected)}
+                      className="inline-flex h-9 items-center gap-1 rounded-[8px] border border-pos-danger/40 bg-white px-3 font-bold text-pos-danger"
                     >
-                      <KeyRound className="h-3.5 w-3.5" />
-                      Issue Web Setup Code
-                    </button>
-                  )}
-                  {setupCodeResult && (
-                    <span className="rounded bg-amber-100 px-2.5 py-1 font-mono text-xs font-black tracking-widest text-amber-900">
-                      {setupCodeResult}
-                    </span>
-                  )}
-                  <div className="flex flex-1 flex-wrap items-center gap-2 min-w-[240px]">
-                    <select
-                      value={mergeTargetId}
-                      onChange={(e) => setMergeTargetId(e.target.value)}
-                      className="h-9 flex-1 rounded-[8px] border border-pos-border bg-white px-2 text-xs"
-                    >
-                      <option value="">Merge duplicate into {selected.name}...</option>
-                      {customers
-                        .filter((c) => c.id !== selected.id)
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} ({c.phone ?? "Card"})
-                          </option>
-                        ))}
-                    </select>
-                    <button
-                      type="button"
-                      disabled={!mergeTargetId}
-                      onClick={() => void handleMerge()}
-                      className="inline-flex h-9 items-center gap-1 rounded-[8px] border border-pos-danger/40 bg-pos-danger-bg px-3 font-bold text-pos-danger disabled:opacity-50"
-                    >
-                      <Merge className="h-3.5 w-3.5" />
-                      Merge
+                      <Trash2 className="h-3.5 w-3.5" /> Archive
                     </button>
                   </div>
                 </div>
@@ -573,6 +763,81 @@ export default function AdminCustomersPage() {
           )}
         </section>
       </div>
+
+      {/* Edit Customer Modal */}
+      {editingCust && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-pos-ink/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveEditCustomer}
+            className="w-full max-w-sm space-y-3 rounded-[14px] border border-pos-border bg-pos-surface p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-pos-border pb-2.5">
+              <h2 className="text-base font-bold">Edit Customer</h2>
+              <button
+                type="button"
+                onClick={() => setEditingCust(null)}
+                aria-label="Close"
+                className="flex h-8 w-8 items-center justify-center rounded border border-pos-border"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <label className="block text-xs font-bold">
+              Name
+              <input
+                required
+                value={editingCust.name}
+                onChange={(e) => setEditingCust({ ...editingCust, name: e.target.value })}
+                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-3 text-xs"
+              />
+            </label>
+            <label className="block text-xs font-bold">
+              Mobile Number
+              <input
+                inputMode="numeric"
+                maxLength={10}
+                value={editingCust.phone ?? ""}
+                onChange={(e) =>
+                  setEditingCust({
+                    ...editingCust,
+                    phone: e.target.value.replace(/\D/g, "").slice(0, 10),
+                  })
+                }
+                placeholder="10-digit mobile"
+                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-3 text-xs tabular-nums"
+              />
+            </label>
+            <label className="block text-xs font-bold">
+              Birthday (optional)
+              <input
+                type="date"
+                value={editingCust.birthday ?? ""}
+                onChange={(e) => setEditingCust({ ...editingCust, birthday: e.target.value })}
+                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-3 text-xs"
+              />
+            </label>
+            <label className="flex items-center gap-2 rounded-[8px] bg-pos-bg p-2.5 text-xs font-bold">
+              <input
+                type="checkbox"
+                checked={editingCust.consent_offers}
+                onChange={(e) => setEditingCust({ ...editingCust, consent_offers: e.target.checked })}
+                className="h-4 w-4"
+              />
+              Agreed to receive WhatsApp offers
+            </label>
+            <button
+              type="submit"
+              className="h-11 w-full rounded-[10px] bg-pos-primary text-xs font-extrabold text-white"
+            >
+              Save Customer
+            </button>
+          </form>
+        </div>
+      )}
     </main>
   );
 }

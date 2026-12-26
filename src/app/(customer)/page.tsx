@@ -322,7 +322,7 @@ export default function CustomerHomePage() {
             </Link>
           )}
 
-          <StickerBoard totalSlots={boardSize} filledCount={0} />
+          <StickerBoard totalSlots={boardSize} filledCount={0} milestones={data?.milestones} />
 
           <Link
             href="/menu"

@@ -3,9 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
-import { Gift, QrCode, RefreshCw, TicketPercent, X } from "lucide-react";
+import { Gift, QrCode, RefreshCw, TicketPercent, Trash2, X } from "lucide-react";
 import { formatInr } from "@/lib/domain/money";
 import { useCustomerMe } from "@/lib/hooks/useCustomerMe";
+import { removeLocalSavedCoupon } from "@/lib/offline/saved-coupons";
 import type { SavedCouponDto } from "@/lib/types/domain";
 
 export default function CustomerRewardsPage() {
@@ -117,7 +118,7 @@ export default function CustomerRewardsPage() {
                     </h2>
                     <p className="text-sm font-bold text-grape">{cpn.label}</p>
                   </div>
-                  {tab === "ready" && (
+                  {tab === "ready" ? (
                     <button
                       type="button"
                       onClick={() => setShowCoupon(cpn)}
@@ -125,6 +126,21 @@ export default function CustomerRewardsPage() {
                     >
                       <QrCode className="h-4 w-4" aria-hidden="true" />
                       Show QR
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${cpn.label}`}
+                      onClick={async () => {
+                        removeLocalSavedCoupon(cpn.token);
+                        await fetch(`/api/customer/coupon/claim?token=${encodeURIComponent(cpn.token)}`, {
+                          method: "DELETE",
+                        }).catch(() => {});
+                        await refresh();
+                      }}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-cream text-berry-ink/60 hover:text-pos-danger"
+                    >
+                      <Trash2 className="h-4 w-4" />
                     </button>
                   )}
                 </div>
