@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAdminUser } from "@/lib/auth/admin-guard";
 import { reconcileCustomerLoyaltySnapshot } from "@/lib/domain/loyalty";
+import { resolveBillCollisionNumbers } from "@/lib/domain/numbering";
+import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { syncPushBatchSchema } from "@/lib/validation";
 
@@ -20,7 +22,19 @@ export async function POST(req: Request) {
 
   const admin = createSupabaseAdminClient();
   const ordered = [...parsed.data.events].sort((a, b) => a.client_seq - b.client_seq);
-  const results: Array<{ id: string; status: "applied" | "skipped" | "error"; error?: string }> = [];
+  const results: Array<{
+    id: string;
+    status: "applied" | "skipped" | "error";
+    error?: string;
+    reassigned_bill?: {
+      id: string;
+      financial_year: string;
+      business_date: string;
+      bill_seq: number;
+      bill_number: string;
+      token_number: number;
+    };
+  }> = [];
 
   for (const ev of ordered) {
     const { data: existingRows } = await admin.rpc("check_processed_sync_event", {
@@ -37,6 +51,16 @@ export async function POST(req: Request) {
         if (err) throw new Error(err.message);
       };
       const nowIso = new Date().toISOString();
+      let reassignedBill:
+        | {
+            id: string;
+            financial_year: string;
+            business_date: string;
+            bill_seq: number;
+            bill_number: string;
+            token_number: number;
+          }
+        | undefined;
 
       if (ev.entity_type === "bill_bundle" && ev.operation === "create") {
         const bill = p.bill as Record<string, unknown>;
@@ -75,9 +99,130 @@ export async function POST(req: Request) {
           if (!crow) safeBill.applied_coupon_id = null;
         }
 
+        const origBillNumber = String(safeBill.bill_number ?? "");
+        const origTokenNumber = Number(safeBill.token_number ?? 1);
+        const fy = String(safeBill.financial_year ?? "");
+        const bDate = String(safeBill.business_date ?? "");
+        const safeBillId = String(safeBill.id);
+
+        // If this bill UUID is new, detect & safely re-sequence any (financial_year, bill_number/seq)
+        // or (business_date, token_number) collision caused by another browser/origin or cleared IndexedDB.
+        const { data: sameIdBill } = await admin
+          .from("bills")
+          .select("id")
+          .eq("id", safeBillId)
+          .maybeSingle();
+
+        if (!sameIdBill && fy && bDate) {
+          const { data: shopCfg } = await admin
+            .from("shop_settings")
+            .select("invoice_prefix")
+            .eq("id", 1)
+            .maybeSingle();
+          const prefix = shopCfg?.invoice_prefix || "FJ";
+
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const [byNumRes, bySeqRes, byTokRes] = await Promise.all([
+              admin
+                .from("bills")
+                .select("id")
+                .eq("financial_year", fy)
+                .eq("bill_number", String(safeBill.bill_number))
+                .maybeSingle(),
+              admin
+                .from("bills")
+                .select("id")
+                .eq("financial_year", fy)
+                .eq("bill_seq", Number(safeBill.bill_seq))
+                .maybeSingle(),
+              admin
+                .from("bills")
+                .select("id")
+                .eq("business_date", bDate)
+                .eq("token_number", Number(safeBill.token_number))
+                .maybeSingle(),
+            ]);
+
+            const hasNumConflict =
+              Boolean(byNumRes.data && byNumRes.data.id !== safeBillId) ||
+              Boolean(bySeqRes.data && bySeqRes.data.id !== safeBillId);
+            const hasTokConflict = Boolean(byTokRes.data && byTokRes.data.id !== safeBillId);
+
+            if (!hasNumConflict && !hasTokConflict) break;
+
+            const [maxSeqRes, fyRowRes, maxTokRes] = await Promise.all([
+              admin
+                .from("bills")
+                .select("bill_seq")
+                .eq("financial_year", fy)
+                .order("bill_seq", { ascending: false })
+                .limit(1)
+                .maybeSingle(),
+              admin
+                .from("fy_bill_counters")
+                .select("last_bill_seq")
+                .eq("financial_year", fy)
+                .maybeSingle(),
+              admin
+                .from("bills")
+                .select("token_number")
+                .eq("business_date", bDate)
+                .order("token_number", { ascending: false })
+                .limit(1)
+                .maybeSingle(),
+            ]);
+
+            const resolved = resolveBillCollisionNumbers({
+              prefix,
+              financialYear: fy,
+              desiredSeq: Number(safeBill.bill_seq ?? 1),
+              desiredToken: Number(safeBill.token_number ?? 1),
+              maxExistingSeqInFy: Number(maxSeqRes.data?.bill_seq ?? 0),
+              counterSeqInFy: Number(fyRowRes.data?.last_bill_seq ?? 0),
+              maxExistingTokenOnDate: Number(maxTokRes.data?.token_number ?? 0),
+              hasBillNumberOrSeqConflict: hasNumConflict,
+              hasTokenConflict: hasTokConflict,
+            });
+
+            if (resolved.changed) {
+              safeBill.bill_seq = resolved.billSeq;
+              safeBill.bill_number = resolved.billNumber;
+              safeBill.token_number = resolved.tokenNumber;
+              reassignedBill = {
+                id: safeBillId,
+                financial_year: fy,
+                business_date: bDate,
+                bill_seq: resolved.billSeq,
+                bill_number: resolved.billNumber,
+                token_number: resolved.tokenNumber,
+              };
+            }
+          }
+        }
+
         const billUpsertErr = (await admin.from("bills").upsert(safeBill as never, { onConflict: "id" })).error;
         if (billUpsertErr) {
-          throw new Error(`Bill ${String(bill.bill_number ?? "")} failed to sync: ${billUpsertErr.message}`);
+          throw new Error(`Bill ${String(safeBill.bill_number ?? "")} failed to sync: ${billUpsertErr.message}`);
+        }
+
+        if (reassignedBill) {
+          await admin.from("audit_log").upsert(
+            {
+              id: generateUuidV7(),
+              actor_type: "system",
+              actor_id: auth.user.id,
+              action: "bill.renumbered_on_sync",
+              entity_type: "bill",
+              entity_id: safeBillId,
+              metadata: {
+                old_bill_number: origBillNumber,
+                new_bill_number: reassignedBill.bill_number,
+                old_token: origTokenNumber,
+                new_token: reassignedBill.token_number,
+              },
+            },
+            { onConflict: "id" }
+          );
         }
 
         if (lines.length) {
@@ -121,7 +266,13 @@ export async function POST(req: Request) {
             (m) => typeof m.stock_item_id === "string" && validStkSet.has(m.stock_item_id)
           );
           if (safeMovs.length) {
-            const { error: movErr } = await admin.from("stock_movements").upsert(safeMovs as never[], { onConflict: "id" });
+            const finalMovs = reassignedBill
+              ? safeMovs.map((m) => ({
+                  ...m,
+                  reason: `Bill ${reassignedBill!.bill_number}`,
+                }))
+              : safeMovs;
+            const { error: movErr } = await admin.from("stock_movements").upsert(finalMovs as never[], { onConflict: "id" });
             if (movErr && !movErr.message.includes("stock_movements_bill_deduct_uniq")) {
               throw new Error(movErr.message);
             }
@@ -138,28 +289,36 @@ export async function POST(req: Request) {
           );
         }
         if (fyCounter && typeof fyCounter.financial_year === "string") {
-          const fy = fyCounter.financial_year;
+          const fyKey = fyCounter.financial_year;
+          const effectiveSeq = Math.max(
+            Number(fyCounter.last_bill_seq ?? 0),
+            Number(safeBill.bill_seq ?? 0)
+          );
           const { data: existingFy } = await admin
             .from("fy_bill_counters")
             .select("last_bill_seq, last_token_date, last_token_number")
-            .eq("financial_year", fy)
+            .eq("financial_year", fyKey)
             .maybeSingle();
-          const nextSeq = Math.max(Number(existingFy?.last_bill_seq ?? 0), Number(fyCounter.last_bill_seq ?? 0));
+          const nextSeq = Math.max(Number(existingFy?.last_bill_seq ?? 0), effectiveSeq);
           const inDate = fyCounter.last_token_date ? String(fyCounter.last_token_date) : null;
           const curDate = existingFy?.last_token_date ? String(existingFy.last_token_date) : null;
           const nextDate =
             inDate && (!curDate || inDate >= curDate) ? inDate : curDate;
+          const effectiveTok = Math.max(
+            Number(fyCounter.last_token_number ?? 0),
+            Number(safeBill.token_number ?? 0)
+          );
           const nextTok =
             inDate && curDate === inDate
-              ? Math.max(Number(existingFy?.last_token_number ?? 0), Number(fyCounter.last_token_number ?? 0))
+              ? Math.max(Number(existingFy?.last_token_number ?? 0), effectiveTok)
               : inDate && (!curDate || inDate > curDate)
-                ? Number(fyCounter.last_token_number ?? 0)
+                ? effectiveTok
                 : Number(existingFy?.last_token_number ?? 0);
           mustOk(
             (
               await admin.from("fy_bill_counters").upsert(
                 {
-                  financial_year: fy,
+                  financial_year: fyKey,
                   last_bill_seq: nextSeq,
                   last_token_date: nextDate,
                   last_token_number: nextTok,
@@ -577,7 +736,11 @@ export async function POST(req: Request) {
         },
         { onConflict: "idempotency_key" }
       );
-      results.push({ id: ev.id, status: "applied" });
+      results.push({
+        id: ev.id,
+        status: "applied",
+        ...(reassignedBill ? { reassigned_bill: reassignedBill } : {}),
+      });
     } catch (err) {
       results.push({
         id: ev.id,

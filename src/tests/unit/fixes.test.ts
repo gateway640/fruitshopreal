@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { reconcileCustomerLoyaltySnapshot } from "@/lib/domain/loyalty";
+import { resolveBillCollisionNumbers } from "@/lib/domain/numbering";
 import { sha256Hex } from "@/lib/offline/crypto-local";
 import { extractQrToken, mergeSavedCoupons } from "@/lib/offline/saved-coupons";
 import { collectPendingEntityIds, hasRecordChanged } from "@/lib/offline/sync-engine";
@@ -212,5 +213,26 @@ describe("Sync engine conflict protection & change diffing", () => {
     await expect(sha256Hex("abc")).resolves.toBe(
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
+  });
+
+  it("re-sequences a colliding bill FJ2627-00001 cleanly past existing server bills", () => {
+    const resolved = resolveBillCollisionNumbers({
+      prefix: "FJ",
+      financialYear: "2026-27",
+      desiredSeq: 1,
+      desiredToken: 1,
+      maxExistingSeqInFy: 5,
+      counterSeqInFy: 5,
+      maxExistingTokenOnDate: 2,
+      hasBillNumberOrSeqConflict: true,
+      hasTokenConflict: true,
+    });
+    expect(resolved).toEqual({
+      billSeq: 6,
+      billNumber: "FJ2627-00006",
+      tokenNumber: 3,
+      changed: true,
+    });
+    expect(resolved.billNumber.length).toBeLessThanOrEqual(16);
   });
 });

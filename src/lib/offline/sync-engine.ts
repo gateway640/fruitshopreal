@@ -224,11 +224,48 @@ async function executePosSync(): Promise<SyncRunResult> {
         }
       } else {
         const data = (await res.json()) as {
-          results?: Array<{ id: string; status: string; error?: string }>;
+          results?: Array<{
+            id: string;
+            status: string;
+            error?: string;
+            reassigned_bill?: {
+              id: string;
+              financial_year: string;
+              business_date: string;
+              bill_seq: number;
+              bill_number: string;
+              token_number: number;
+            };
+          }>;
         };
         const nowIso = new Date().toISOString();
         for (const item of data.results ?? []) {
           if (item.status === "applied" || item.status === "skipped") {
+            if (item.reassigned_bill) {
+              const rb = item.reassigned_bill;
+              await db.bills.update(rb.id, {
+                bill_seq: rb.bill_seq,
+                bill_number: rb.bill_number,
+                token_number: rb.token_number,
+                updated_at: nowIso,
+              });
+              const localFy = await db.fy_bill_counters.get(rb.financial_year);
+              await db.fy_bill_counters.put({
+                financial_year: rb.financial_year,
+                last_bill_seq: Math.max(localFy?.last_bill_seq ?? 0, rb.bill_seq),
+                last_token_date:
+                  !localFy?.last_token_date || rb.business_date >= localFy.last_token_date
+                    ? rb.business_date
+                    : localFy.last_token_date,
+                last_token_number:
+                  localFy?.last_token_date === rb.business_date
+                    ? Math.max(localFy.last_token_number, rb.token_number)
+                    : !localFy?.last_token_date || rb.business_date > localFy.last_token_date
+                      ? rb.token_number
+                      : localFy.last_token_number,
+                updated_at: nowIso,
+              });
+            }
             await db.sync_outbox.update(item.id, {
               status: "synced",
               error_message: null,

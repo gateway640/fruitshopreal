@@ -71,3 +71,24 @@ export function getNextBillAndToken(params: {
   const tokenNumber = params.lastTokenDate === businessDate ? params.lastTokenNumber + 1 : 1;
   return { businessDate, financialYear, billSeq, billNumber, tokenNumber };
 }
+
+export function resolveBillCollisionNumbers(params: {
+  prefix: string;
+  financialYear: string;
+  desiredSeq: number;
+  desiredToken: number;
+  maxExistingSeqInFy: number;
+  counterSeqInFy: number;
+  maxExistingTokenOnDate: number;
+  hasBillNumberOrSeqConflict: boolean;
+  hasTokenConflict: boolean;
+}): { billSeq: number; billNumber: string; tokenNumber: number; changed: boolean } {
+  const highestSeq = Math.max(0, params.maxExistingSeqInFy, params.counterSeqInFy);
+  const billSeq = params.hasBillNumberOrSeqConflict ? highestSeq + 1 : params.desiredSeq;
+  const billNumber = formatBillNumber(params.prefix, params.financialYear, billSeq);
+  const tokenNumber = params.hasTokenConflict
+    ? Math.max(0, params.maxExistingTokenOnDate) + 1
+    : params.desiredToken;
+  const changed = params.hasBillNumberOrSeqConflict || params.hasTokenConflict;
+  return { billSeq, billNumber, tokenNumber, changed };
+}
