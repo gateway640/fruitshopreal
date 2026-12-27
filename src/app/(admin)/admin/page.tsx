@@ -10,6 +10,7 @@ import {
   History,
   Minus,
   PauseCircle,
+  Percent,
   Plus,
   QrCode,
   ReceiptIndianRupee,
@@ -28,7 +29,11 @@ import { JuiceVisual } from "@/components/shared/JuiceVisual";
 import { calculateBillTax } from "@/lib/domain/gst";
 import { formatInr } from "@/lib/domain/money";
 import { getIndianFinancialYear, getIstDateString, getNextBillAndToken } from "@/lib/domain/numbering";
-import { evaluateOffers, type EvaluatedDiscount } from "@/lib/domain/offers";
+import {
+  computeManualDiscount,
+  evaluateOffers,
+  type ManualDiscountInput,
+} from "@/lib/domain/offers";
 import { buildWhatsAppBillText, buildWhatsAppUrl } from "@/lib/domain/whatsapp";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
@@ -39,7 +44,7 @@ import {
   updateBillWhatsappStatusLocal,
   type AppliedDiscountChoice,
 } from "@/lib/offline/repository";
-import { extractQrToken } from "@/lib/offline/saved-coupons";
+import { broadcastSyncPulse, extractQrToken } from "@/lib/offline/saved-coupons";
 import type {
   BillLineRecord,
   BillRecord,
@@ -117,6 +122,10 @@ function AdminBillingPageInner() {
   const [cartLines, setCartLines] = useState<CartLine[]>([]);
   const [appliedCoupon, setAppliedCoupon] = useState<CouponRecord | null>(null);
   const [discountOverrideKey, setDiscountOverrideKey] = useState<string>("auto");
+  const [manualDiscount, setManualDiscount] = useState<ManualDiscountInput | null>(null);
+  const [showManualDiscount, setShowManualDiscount] = useState(false);
+  const [manualMode, setManualMode] = useState<"percent" | "flat">("percent");
+  const [manualValueInput, setManualValueInput] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [cashReceivedInput, setCashReceivedInput] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -220,7 +229,25 @@ function AdminBillingPageInner() {
             setSelectedCustomerId((prev) => prev ?? active.customer_id);
             setSelectedCheckInId((prev) => prev ?? active.check_in_id);
             if (active.selected_discount_override_json) {
-              setDiscountOverrideKey(active.selected_discount_override_json);
+              const rawOverride = active.selected_discount_override_json;
+              if (rawOverride.startsWith("manual:")) {
+                try {
+                  const parsed = JSON.parse(rawOverride.slice(7)) as ManualDiscountInput;
+                  if (
+                    (parsed.mode === "percent" || parsed.mode === "flat") &&
+                    Number.isFinite(parsed.value) &&
+                    parsed.value > 0
+                  ) {
+                    setManualDiscount(parsed);
+                    setManualMode(parsed.mode);
+                    setManualValueInput(String(parsed.value));
+                  }
+                } catch {
+                  // ignore bad draft override
+                }
+              } else {
+                setDiscountOverrideKey(rawOverride);
+              }
             }
             if (active.coupon_id) {
               const foundCoupon = cpns.find((c) => c.id === active.coupon_id && c.status === "unused");
@@ -247,11 +274,14 @@ function AdminBillingPageInner() {
   useEffect(() => {
     if (!ready) return;
     const db = getPosLocalDb();
-    if (cartLines.length === 0 && !appliedCoupon) {
+    if (cartLines.length === 0 && !appliedCoupon && !manualDiscount) {
       db.draft_carts.delete(ACTIVE_DRAFT_ID).catch(() => {});
       return;
     }
     const cust = customers.find((c) => c.id === selectedCustomerId);
+    const persistedOverride = manualDiscount
+      ? `manual:${JSON.stringify(manualDiscount)}`
+      : discountOverrideKey;
     db.draft_carts
       .put({
         id: ACTIVE_DRAFT_ID,
@@ -261,11 +291,20 @@ function AdminBillingPageInner() {
         check_in_id: selectedCheckInId,
         items_json: JSON.stringify(cartLines),
         coupon_id: appliedCoupon?.id ?? null,
-        selected_discount_override_json: discountOverrideKey,
+        selected_discount_override_json: persistedOverride,
         updated_at: new Date().toISOString(),
       })
       .catch(() => {});
-  }, [ready, cartLines, selectedCustomerId, selectedCheckInId, appliedCoupon, discountOverrideKey, customers]);
+  }, [
+    ready,
+    cartLines,
+    selectedCustomerId,
+    selectedCheckInId,
+    appliedCoupon,
+    discountOverrideKey,
+    manualDiscount,
+    customers,
+  ]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedCustomerId) ?? null,
@@ -381,11 +420,28 @@ function AdminBillingPageInner() {
     });
   }, [subtotalPaise, selectedCustomer, cartLines, customerRewards, offerRules, appliedCoupon]);
 
-  const activeDiscount: EvaluatedDiscount | null = useMemo(() => {
+  const manualComputed = useMemo(
+    () =>
+      manualDiscount ? computeManualDiscount({ subtotalPaise, manual: manualDiscount }) : null,
+    [subtotalPaise, manualDiscount]
+  );
+
+  const activeDiscount: AppliedDiscountChoice | null = useMemo(() => {
+    if (manualDiscount && manualComputed) {
+      return {
+        sourceType: "manual",
+        sourceId: null,
+        label: manualComputed.label,
+        discountPaise: manualComputed.discountPaise,
+      };
+    }
     if (discountOverrideKey === "none") return null;
     if (discountOverrideKey === "auto") return offerEval.best;
-    return offerEval.candidates.find((c) => `${c.sourceType}:${c.sourceId}` === discountOverrideKey) ?? offerEval.best;
-  }, [discountOverrideKey, offerEval]);
+    return (
+      offerEval.candidates.find((c) => `${c.sourceType}:${c.sourceId}` === discountOverrideKey) ??
+      offerEval.best
+    );
+  }, [manualDiscount, manualComputed, discountOverrideKey, offerEval]);
 
   const taxSummary = useMemo(() => {
     return calculateBillTax({
@@ -448,7 +504,9 @@ function AdminBillingPageInner() {
       check_in_id: selectedCheckInId,
       items_json: JSON.stringify(cartLines),
       coupon_id: appliedCoupon?.id ?? null,
-      selected_discount_override_json: discountOverrideKey,
+      selected_discount_override_json: manualDiscount
+        ? `manual:${JSON.stringify(manualDiscount)}`
+        : discountOverrideKey,
       updated_at: new Date().toISOString(),
     });
     clearCart();
@@ -461,7 +519,22 @@ function AdminBillingPageInner() {
       setCartLines(JSON.parse(draft.items_json) as CartLine[]);
       setSelectedCustomerId(draft.customer_id);
       setSelectedCheckInId(draft.check_in_id);
-      setDiscountOverrideKey(draft.selected_discount_override_json || "auto");
+      const rawOverride = draft.selected_discount_override_json || "auto";
+      if (rawOverride.startsWith("manual:")) {
+        try {
+          const parsed = JSON.parse(rawOverride.slice(7)) as ManualDiscountInput;
+          setManualDiscount(parsed);
+          setManualMode(parsed.mode);
+          setManualValueInput(String(parsed.value));
+          setDiscountOverrideKey("auto");
+        } catch {
+          setManualDiscount(null);
+          setDiscountOverrideKey("auto");
+        }
+      } else {
+        setManualDiscount(null);
+        setDiscountOverrideKey(rawOverride);
+      }
       if (draft.coupon_id) {
         const coupon = await db.coupons.get(draft.coupon_id);
         setAppliedCoupon(coupon && coupon.status === "unused" ? coupon : null);
@@ -488,6 +561,9 @@ function AdminBillingPageInner() {
     setErrorMsg(null);
     setNoticeMsg(null);
     setDiscountOverrideKey("auto");
+    setManualDiscount(null);
+    setShowManualDiscount(false);
+    setManualValueInput("");
     getPosLocalDb().draft_carts.delete(ACTIVE_DRAFT_ID).catch(() => {});
   }
 
@@ -554,6 +630,8 @@ function AdminBillingPageInner() {
       } else if (new Date(coupon.expires_at).getTime() < Date.now()) {
         setErrorMsg("This coupon has expired.");
       } else {
+        setManualDiscount(null);
+        setShowManualDiscount(false);
         setAppliedCoupon(coupon);
         setDiscountOverrideKey(`coupon:${coupon.id}`);
         const valueLabel =
@@ -665,10 +743,14 @@ function AdminBillingPageInner() {
       setSelectedCheckInId(null);
       setAppliedCoupon(null);
       setDiscountOverrideKey("auto");
+      setManualDiscount(null);
+      setShowManualDiscount(false);
+      setManualValueInput("");
       setCashReceivedInput("");
       setPaymentMethod("cash");
       await refreshSyncStatus();
       void triggerSync();
+      broadcastSyncPulse("bill_paid");
       bumpRevision();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to save bill.");
@@ -1092,27 +1174,212 @@ function AdminBillingPageInner() {
         {/* RIGHT: Current Bill */}
         <section
           aria-label="Current bill"
-          className="flex min-h-0 flex-col border-l border-pos-border bg-pos-surface p-3"
+          className="flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-pos-border bg-pos-surface p-2.5 xl:p-3"
         >
-          <div className="mb-2 flex items-center justify-between border-b border-pos-border pb-2.5">
-            <div className="min-w-0">
+          <div className="mb-2 flex items-start justify-between gap-1.5 border-b border-pos-border pb-2">
+            <div className="min-w-0 flex-1">
               <p className="text-[11px] font-semibold text-pos-muted">Bill For</p>
-              <p className="truncate text-sm font-bold text-pos-ink">
+              <p className="truncate text-xs font-bold text-pos-ink xl:text-sm">
                 {selectedCustomer ? selectedCustomer.name : "Walk-in Customer"}
               </p>
-              {selectedCustomer?.phone && (
-                <p className="text-[11px] text-pos-muted tabular-nums">{selectedCustomer.phone}</p>
+              {selectedCustomer && (
+                <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] xl:text-[11px]">
+                  {selectedCustomer.phone && (
+                    <span className="text-pos-muted tabular-nums">{selectedCustomer.phone}</span>
+                  )}
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
+                    ⭐ {selectedCustomer.current_stickers}/{settings?.sticker_board_size ?? 10}
+                  </span>
+                  {customerRewards.length > 0 && (
+                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                      {customerRewards.length} ready
+                    </span>
+                  )}
+                </div>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setScannerMode("coupon")}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-[10px] border border-pos-border bg-pos-bg px-2.5 text-xs font-bold text-pos-ink"
-            >
-              <TicketPercent className="h-4 w-4 text-pos-primary" />
-              Coupon
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setShowManualDiscount((v) => !v)}
+                aria-label="Add manual discount"
+                className={[
+                  "inline-flex min-h-[34px] items-center gap-1 rounded-[8px] border px-2 text-[11px] font-bold transition xl:min-h-[38px] xl:rounded-[10px] xl:text-xs",
+                  manualDiscount || showManualDiscount
+                    ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
+                    : "border-pos-border bg-pos-bg text-pos-ink",
+                ].join(" ")}
+              >
+                <Percent className="h-3.5 w-3.5 shrink-0" />
+                {manualDiscount
+                  ? manualDiscount.mode === "percent"
+                    ? `${manualDiscount.value}%`
+                    : `₹${manualDiscount.value}`
+                  : "Disc"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScannerMode("coupon")}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-[8px] border border-pos-border bg-pos-bg px-2 text-[11px] font-bold text-pos-ink xl:min-h-[38px] xl:rounded-[10px] xl:text-xs"
+              >
+                <TicketPercent className="h-3.5 w-3.5 shrink-0 text-pos-primary" />
+                Coupon
+              </button>
+            </div>
           </div>
+
+          {/* Inline Manual Discount Picker (quick % presets + custom % or ₹) */}
+          {showManualDiscount && (
+            <div className="mb-2 space-y-2 rounded-[10px] border border-pos-primary/40 bg-emerald-50/60 p-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-pos-ink">Manual Discount</span>
+                <div className="flex items-center gap-1">
+                  {manualDiscount && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualDiscount(null);
+                        setManualValueInput("");
+                        setShowManualDiscount(false);
+                      }}
+                      className="text-[11px] font-bold text-pos-danger underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close discount picker"
+                    onClick={() => setShowManualDiscount(false)}
+                    className="flex h-6 w-6 items-center justify-center rounded text-pos-muted"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {[5, 10, 15, 20].map((pct) => {
+                  const active = manualDiscount?.mode === "percent" && manualDiscount.value === pct;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        setManualMode("percent");
+                        setManualValueInput(String(pct));
+                        setManualDiscount({ mode: "percent", value: pct });
+                        setShowManualDiscount(false);
+                        setNoticeMsg(`Applied ${pct}% manual discount to this bill.`);
+                      }}
+                      className={[
+                        "h-8 rounded-[8px] border text-xs font-extrabold tabular-nums",
+                        active
+                          ? "border-pos-primary bg-pos-primary text-white"
+                          : "border-pos-border bg-white text-pos-ink hover:border-pos-primary",
+                      ].join(" ")}
+                    >
+                      {pct}%
+                    </button>
+                  );
+                })}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const num = Number(manualValueInput);
+                  if (!Number.isFinite(num) || num <= 0) {
+                    setManualDiscount(null);
+                    setShowManualDiscount(false);
+                    return;
+                  }
+                  const clamped = manualMode === "percent" ? Math.min(100, num) : num;
+                  setManualDiscount({ mode: manualMode, value: clamped });
+                  setShowManualDiscount(false);
+                  setNoticeMsg(
+                    manualMode === "percent"
+                      ? `Applied ${clamped}% manual discount.`
+                      : `Applied ₹${clamped} manual discount.`
+                  );
+                }}
+                className="flex items-center gap-1"
+              >
+                <div className="flex overflow-hidden rounded-[8px] border border-pos-border bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setManualMode("percent")}
+                    className={`h-8 px-2 text-xs font-bold ${
+                      manualMode === "percent" ? "bg-pos-primary text-white" : "text-pos-muted"
+                    }`}
+                  >
+                    %
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualMode("flat")}
+                    className={`h-8 px-2 text-xs font-bold ${
+                      manualMode === "flat" ? "bg-pos-primary text-white" : "text-pos-muted"
+                    }`}
+                  >
+                    ₹
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  max={manualMode === "percent" ? "100" : undefined}
+                  value={manualValueInput}
+                  onChange={(e) => setManualValueInput(e.target.value)}
+                  placeholder={manualMode === "percent" ? "e.g. 12" : "e.g. 25"}
+                  aria-label="Custom discount amount"
+                  className="h-8 min-w-0 flex-1 rounded-[8px] border border-pos-border bg-white px-2 text-xs font-bold tabular-nums"
+                />
+                <button
+                  type="submit"
+                  className="h-8 rounded-[8px] bg-pos-primary px-2.5 text-xs font-extrabold text-white"
+                >
+                  Apply
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Active Manual Discount Pill */}
+          {manualDiscount && !showManualDiscount && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-[10px] border border-pos-primary/40 bg-emerald-50 px-3 py-1.5 text-xs">
+              <div className="min-w-0">
+                <p className="truncate font-extrabold text-emerald-900">
+                  {manualComputed?.label ?? "Manual Discount"}
+                  {taxSummary.discountPaise > 0 && ` (-${formatInr(taxSummary.discountPaise)})`}
+                </p>
+                <p className="text-[10px] font-semibold text-emerald-800">
+                  {subtotalPaise === 0
+                    ? "Tap juices to apply"
+                    : "Saved rewards & coupons stay unused"}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowManualDiscount(true)}
+                  className="text-[11px] font-bold text-pos-primary underline"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  aria-label="Remove manual discount"
+                  onClick={() => {
+                    setManualDiscount(null);
+                    setManualValueInput("");
+                  }}
+                  className="flex h-6 w-6 items-center justify-center rounded text-emerald-800 hover:bg-emerald-200/60"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Attached Coupon Banner (always visible even before items are tapped!) */}
           {appliedCoupon && (
@@ -1149,6 +1416,56 @@ function AdminBillingPageInner() {
             </div>
           )}
 
+          {/* Selected customer's ready loyalty rewards (e.g. 5th Sticker: 10% Off) — 1-tap apply */}
+          {customerRewards.length > 0 && (
+            <div className="mb-2 space-y-1">
+              {customerRewards.map((rew) => {
+                const key = `reward:${rew.id}`;
+                const isSelected =
+                  !manualDiscount &&
+                  (discountOverrideKey === key ||
+                    (discountOverrideKey === "auto" &&
+                      offerEval.best?.sourceType === "reward" &&
+                      offerEval.best.sourceId === rew.id));
+                const badge =
+                  rew.discount_type === "percent"
+                    ? `${rew.discount_value / 100}%`
+                    : rew.discount_type === "flat"
+                      ? formatInr(rew.discount_value)
+                      : "FREE";
+                return (
+                  <button
+                    key={rew.id}
+                    type="button"
+                    onClick={() => {
+                      setManualDiscount(null);
+                      setShowManualDiscount(false);
+                      setDiscountOverrideKey(isSelected && discountOverrideKey === key ? "auto" : key);
+                    }}
+                    className={[
+                      "flex w-full items-center justify-between gap-2 rounded-[10px] border px-3 py-1.5 text-left text-xs font-bold transition",
+                      isSelected
+                        ? "border-pos-primary bg-emerald-100 text-emerald-900"
+                        : "border-dashed border-pos-primary/60 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100",
+                    ].join(" ")}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                      <Gift className="h-3.5 w-3.5 shrink-0 text-pos-primary" />
+                      <span className="truncate">{rew.title}</span>
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-black ${
+                        isSelected ? "bg-pos-primary text-white" : "bg-white text-pos-primary"
+                      }`}
+                    >
+                      {isSelected ? `Applied ${badge}` : `Apply ${badge}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Selected customer's claimed VIP gift stickers (1-tap apply) */}
           {!appliedCoupon && customerClaimedCoupons.length > 0 && (
             <div className="mb-2 space-y-1">
@@ -1157,6 +1474,8 @@ function AdminBillingPageInner() {
                   key={cpn.id}
                   type="button"
                   onClick={() => {
+                    setManualDiscount(null);
+                    setShowManualDiscount(false);
                     setAppliedCoupon(cpn);
                     setDiscountOverrideKey(`coupon:${cpn.id}`);
                     setNoticeMsg(`Attached "${cpn.label}" to this bill!`);
@@ -1221,7 +1540,7 @@ function AdminBillingPageInner() {
           </ul>
 
           {/* Offer Selector */}
-          {offerEval.candidates.length > 0 && (
+          {!manualDiscount && offerEval.candidates.length > 0 && (
             <div className="mt-1 border-t border-pos-border pt-2">
               <label className="text-[11px] font-bold text-pos-primary">
                 Offer Applied
@@ -1337,7 +1656,7 @@ function AdminBillingPageInner() {
           <div className="mt-1.5 grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              disabled={cartLines.length === 0 && !appliedCoupon}
+              disabled={cartLines.length === 0 && !appliedCoupon && !manualDiscount}
               onClick={handleHoldBill}
               className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] border border-pos-border bg-pos-bg text-xs font-bold text-pos-ink disabled:opacity-50"
             >
@@ -1346,7 +1665,7 @@ function AdminBillingPageInner() {
             </button>
             <button
               type="button"
-              disabled={cartLines.length === 0 && !appliedCoupon}
+              disabled={cartLines.length === 0 && !appliedCoupon && !manualDiscount}
               onClick={() => clearCart(true)}
               className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] border border-pos-danger/30 bg-pos-danger-bg text-xs font-bold text-pos-danger disabled:opacity-50"
             >

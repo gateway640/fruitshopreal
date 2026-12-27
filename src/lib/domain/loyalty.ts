@@ -200,3 +200,105 @@ export function reconcileCustomerLoyaltySnapshot(params: {
     isStale,
   };
 }
+
+export interface MissingMilestoneRewardCandidate {
+  customer_id: string;
+  offer_rule_id: string;
+  source_type: "sticker_milestone";
+  source_bill_id: string;
+  milestone_slot: number;
+  title: string;
+  conditions_text: string;
+  discount_type: DiscountType;
+  discount_value: number;
+  min_bill_paise: Paise;
+  max_discount_paise: Paise | null;
+  eligible_menu_item_ids: string[] | null;
+  status: "ready";
+  issued_at: string;
+  expires_at: string;
+}
+
+/**
+ * Finds un-reversed `earn` sticker_events that crossed an active `sticker_milestone`
+ * slot (e.g. 5th sticker = 10% off) without a matching reward row in `rewards`.
+ * Safe against cancelled bills (any bill_id with a `reverse` event is skipped)
+ * and already-created rewards (deduped by `(source_bill_id, milestone_slot)`).
+ */
+export function findMissingMilestoneRewards(params: {
+  customerId: string;
+  stickerEvents: ReadonlyArray<{
+    bill_id?: string | null;
+    event_type: "earn" | "reverse";
+    slot_number: number;
+    created_at?: string | null;
+  }>;
+  existingRewards: ReadonlyArray<{
+    source_type?: string | null;
+    source_bill_id?: string | null;
+    milestone_slot?: number | null;
+  }>;
+  milestoneRules: readonly MilestoneRule[];
+  now?: Date;
+}): MissingMilestoneRewardCandidate[] {
+  const now = params.now ?? new Date();
+  const activeRules = params.milestoneRules.filter(
+    (r) => r.isActive && r.milestoneSlot > 0
+  );
+  if (activeRules.length === 0) return [];
+
+  const reversedBillIds = new Set<string>();
+  for (const ev of params.stickerEvents) {
+    if (ev.event_type === "reverse" && ev.bill_id) {
+      reversedBillIds.add(ev.bill_id);
+    }
+  }
+
+  const existingKeys = new Set<string>();
+  for (const rew of params.existingRewards) {
+    if (
+      rew.source_type === "sticker_milestone" &&
+      rew.source_bill_id &&
+      rew.milestone_slot != null
+    ) {
+      existingKeys.add(`${rew.source_bill_id}:${rew.milestone_slot}`);
+    }
+  }
+
+  const missing: MissingMilestoneRewardCandidate[] = [];
+  for (const ev of params.stickerEvents) {
+    if (ev.event_type !== "earn" || !ev.bill_id) continue;
+    if (reversedBillIds.has(ev.bill_id)) continue;
+
+    for (const rule of activeRules) {
+      if (rule.milestoneSlot !== ev.slot_number) continue;
+      const key = `${ev.bill_id}:${rule.milestoneSlot}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+
+      const issuedDate = ev.created_at ? new Date(ev.created_at) : now;
+      const safeIssued = Number.isNaN(issuedDate.getTime()) ? now : issuedDate;
+
+      missing.push({
+        customer_id: params.customerId,
+        offer_rule_id: rule.id,
+        source_type: "sticker_milestone",
+        source_bill_id: ev.bill_id,
+        milestone_slot: rule.milestoneSlot,
+        title: rule.name,
+        conditions_text:
+          rule.description ?? `Valid for ${rule.validityDays} days on next bill`,
+        discount_type: rule.discountType,
+        discount_value: rule.discountValue,
+        min_bill_paise: rule.minBillPaise,
+        max_discount_paise: rule.maxDiscountPaise,
+        eligible_menu_item_ids: rule.eligibleMenuItemIds,
+        status: "ready",
+        issued_at: safeIssued.toISOString(),
+        expires_at: buildRewardExpiryIso(rule.validityDays, safeIssued),
+      });
+    }
+  }
+
+  return missing;
+}

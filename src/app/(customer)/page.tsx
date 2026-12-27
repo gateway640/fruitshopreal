@@ -184,6 +184,34 @@ export default function CustomerHomePage() {
             animateKey={animateStickerKey}
           />
 
+          {readyRewards.length > 0 && (
+            <Link
+              href="/rewards"
+              className="customer-card flex items-center justify-between gap-3 border-2 border-lime-dark/60 bg-gradient-to-r from-[#F2FBE9] to-white p-4"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-lime-dark text-white shadow-sm">
+                  <Gift className="h-6 w-6" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wide text-lime-dark">
+                    Reward Unlocked
+                  </p>
+                  <p className="truncate font-display text-lg font-extrabold leading-tight text-berry-ink">
+                    {readyRewards[0]!.title}
+                  </p>
+                  <p className="truncate text-xs font-bold text-grape">
+                    Valid till {new Date(readyRewards[0]!.expires_at).toLocaleDateString("en-IN")}
+                    {readyRewards.length > 1 ? ` · +${readyRewards.length - 1} more` : ""}
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-full bg-lime/30 px-3 py-1 text-xs font-extrabold text-[#23410B]">
+                Use
+              </span>
+            </Link>
+          )}
+
           {readyCoupons.length > 0 && (
             <Link
               href="/rewards"

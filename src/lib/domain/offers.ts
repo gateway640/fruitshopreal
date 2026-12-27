@@ -239,3 +239,35 @@ export function evaluateOffers(params: {
     best: candidates[0] ?? null,
   };
 }
+
+export interface ManualDiscountInput {
+  mode: "percent" | "flat";
+  value: number;
+}
+
+/**
+ * Computes a counter-applied manual discount (percentage or flat ₹ amount),
+ * strictly clamped so it never goes negative or exceeds the bill subtotal.
+ */
+export function computeManualDiscount(params: {
+  subtotalPaise: Paise;
+  manual: ManualDiscountInput;
+}): { label: string; discountPaise: Paise } {
+  const { subtotalPaise, manual } = params;
+  if (subtotalPaise <= 0 || !Number.isFinite(manual.value) || manual.value <= 0) {
+    return { label: "Manual Discount", discountPaise: 0 };
+  }
+  if (manual.mode === "percent") {
+    const pct = Math.min(100, Math.max(0, manual.value));
+    const bps = Math.round(pct * 100);
+    const label = `${Number.isInteger(pct) ? pct : pct.toFixed(1)}% Discount`;
+    return {
+      label,
+      discountPaise: Math.min(applyPercentBps(subtotalPaise, bps, null), subtotalPaise),
+    };
+  }
+  const rawPaise = Math.max(0, Math.round(manual.value * 100));
+  const capped = Math.min(rawPaise, subtotalPaise);
+  const label = `₹${Number.isInteger(manual.value) ? manual.value : (rawPaise / 100).toFixed(2)} Discount`;
+  return { label, discountPaise: capped };
+}

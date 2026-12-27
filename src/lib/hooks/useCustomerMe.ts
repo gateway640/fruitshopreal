@@ -30,6 +30,7 @@ export interface CustomerBillSummaryDto {
   token_number: number;
   subtotal_paise: number;
   discount_paise: number;
+  discount_label_snapshot?: string | null;
   total_paise: number;
   status: string;
   paid_at: string;

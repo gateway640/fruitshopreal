@@ -169,12 +169,18 @@ export default function CustomerProfilePage() {
         ) : (
           <ul className="mt-2 divide-y divide-berry-ink/10">
             {bills.map((b) => (
-              <li key={b.id} className="flex items-center justify-between py-2.5 text-xs">
-                <div>
+              <li key={b.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                <div className="min-w-0">
                   <p className="font-extrabold text-berry-ink">{b.bill_number}</p>
                   <p className="text-berry-ink/60">{b.business_date} · {b.status}</p>
+                  {b.discount_paise > 0 && (
+                    <p className="mt-0.5 truncate text-[11px] font-bold text-lime-dark">
+                      Saved {formatInr(b.discount_paise)}
+                      {b.discount_label_snapshot ? ` (${b.discount_label_snapshot})` : ""}
+                    </p>
+                  )}
                 </div>
-                <span className="font-display text-base font-extrabold text-grape tabular-nums">
+                <span className="shrink-0 font-display text-base font-extrabold text-grape tabular-nums">
                   {formatInr(b.total_paise)}
                 </span>
               </li>

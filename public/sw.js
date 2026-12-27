@@ -1,6 +1,6 @@
-// FreshSip Offline Shell Service Worker (v2)
+// FreshSip Offline Shell Service Worker (v3)
 // Never caches /api/* responses or localhost dev assets.
-const CACHE_NAME = "freshsip-shell-v2";
+const CACHE_NAME = "freshsip-shell-v3";
 const PRECACHE_URLS = ["/manifest-admin.webmanifest", "/manifest-customer.webmanifest"];
 
 self.addEventListener("install", (event) => {

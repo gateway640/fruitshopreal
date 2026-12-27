@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { reconcileCustomerLoyaltySnapshot } from "@/lib/domain/loyalty";
+import {
+  findMissingMilestoneRewards,
+  reconcileCustomerLoyaltySnapshot,
+  type MilestoneRule,
+} from "@/lib/domain/loyalty";
 import { resolveBillCollisionNumbers } from "@/lib/domain/numbering";
+import { computeManualDiscount } from "@/lib/domain/offers";
 import { sha256Hex } from "@/lib/offline/crypto-local";
 import { extractQrToken, mergeSavedCoupons } from "@/lib/offline/saved-coupons";
 import { collectPendingEntityIds, hasRecordChanged } from "@/lib/offline/sync-engine";
@@ -234,5 +239,79 @@ describe("Sync engine conflict protection & change diffing", () => {
       changed: true,
     });
     expect(resolved.billNumber.length).toBeLessThanOrEqual(16);
+  });
+});
+
+describe("Milestone reward auto-heal & manual discount calculation", () => {
+  const rules: MilestoneRule[] = [
+    {
+      id: "rule-5",
+      name: "5th Sticker: 10% Off",
+      milestoneSlot: 5,
+      discountType: "percent",
+      discountValue: 1000,
+      minBillPaise: 0,
+      maxDiscountPaise: null,
+      validityDays: 30,
+      eligibleMenuItemIds: null,
+      description: null,
+      isActive: true,
+    },
+    {
+      id: "rule-10",
+      name: "10th Sticker: Free Juice",
+      milestoneSlot: 10,
+      discountType: "free_item",
+      discountValue: 10000,
+      minBillPaise: 0,
+      maxDiscountPaise: 10000,
+      validityDays: 30,
+      eligibleMenuItemIds: null,
+      description: null,
+      isActive: true,
+    },
+  ];
+
+  it("creates missing 5th-sticker 10% reward and skips reversed or already-rewarded slots", () => {
+    const missing = findMissingMilestoneRewards({
+      customerId: "cust-1",
+      stickerEvents: [
+        { bill_id: "b4", event_type: "earn", slot_number: 4, created_at: "2026-12-20T10:00:00.000Z" },
+        { bill_id: "b5-rev", event_type: "earn", slot_number: 5, created_at: "2026-12-21T10:00:00.000Z" },
+        { bill_id: "b5-rev", event_type: "reverse", slot_number: 5, created_at: "2026-12-21T10:05:00.000Z" },
+        { bill_id: "b5-ok", event_type: "earn", slot_number: 5, created_at: "2026-12-22T10:00:00.000Z" },
+        { bill_id: "b10-done", event_type: "earn", slot_number: 10, created_at: "2026-12-25T10:00:00.000Z" },
+      ],
+      existingRewards: [
+        { source_type: "sticker_milestone", source_bill_id: "b10-done", milestone_slot: 10 },
+      ],
+      milestoneRules: rules,
+    });
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toMatchObject({
+      customer_id: "cust-1",
+      offer_rule_id: "rule-5",
+      source_type: "sticker_milestone",
+      source_bill_id: "b5-ok",
+      milestone_slot: 5,
+      title: "5th Sticker: 10% Off",
+      discount_type: "percent",
+      discount_value: 1000,
+      status: "ready",
+    });
+  });
+
+  it("computes percent and flat manual discounts cleanly and caps at bill subtotal", () => {
+    expect(
+      computeManualDiscount({ subtotalPaise: 15000, manual: { mode: "percent", value: 10 } })
+    ).toEqual({ label: "10% Discount", discountPaise: 1500 });
+
+    expect(
+      computeManualDiscount({ subtotalPaise: 12000, manual: { mode: "flat", value: 200 } })
+    ).toEqual({ label: "₹200 Discount", discountPaise: 12000 });
+
+    expect(
+      computeManualDiscount({ subtotalPaise: 10000, manual: { mode: "percent", value: 150 } })
+    ).toEqual({ label: "100% Discount", discountPaise: 10000 });
   });
 });

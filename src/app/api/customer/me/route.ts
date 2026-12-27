@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedCustomerId, hasSupabaseAdminEnv } from "@/lib/auth/customer-session";
 import { loadSavedCouponsForCustomer } from "@/lib/auth/saved-coupons-cookie";
-import { reconcileCustomerLoyaltySnapshot } from "@/lib/domain/loyalty";
+import {
+  findMissingMilestoneRewards,
+  reconcileCustomerLoyaltySnapshot,
+  type MilestoneRule,
+} from "@/lib/domain/loyalty";
 import { formatInr } from "@/lib/domain/money";
+import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { getPublicShopInfo } from "@/lib/queries/public-data";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import type { CustomerMilestoneDto } from "@/lib/types/domain";
+import type { CustomerMilestoneDto, DiscountType } from "@/lib/types/domain";
 
 function milestoneBadgeLabel(rule: { discount_type: string; discount_value: number }): string {
   if (rule.discount_type === "free_item") return "FREE";
@@ -72,13 +77,15 @@ export async function GET() {
     admin
       .from("rewards")
       .select(
-        "id, title, conditions_text, discount_type, discount_value, min_bill_paise, max_discount_paise, status, expires_at, used_at, source_type"
+        "id, title, conditions_text, discount_type, discount_value, min_bill_paise, max_discount_paise, status, expires_at, used_at, source_type, source_bill_id, milestone_slot"
       )
       .eq("customer_id", customerId)
       .order("issued_at", { ascending: false }),
     admin
       .from("bills")
-      .select("id, bill_number, business_date, token_number, subtotal_paise, discount_paise, total_paise, status, paid_at")
+      .select(
+        "id, bill_number, business_date, token_number, subtotal_paise, discount_paise, discount_label_snapshot, total_paise, status, paid_at"
+      )
       .eq("customer_id", customerId)
       .order("paid_at", { ascending: false })
       .limit(500),
@@ -97,7 +104,9 @@ export async function GET() {
       .limit(500),
     admin
       .from("offer_rules")
-      .select("name, milestone_slot, discount_type, discount_value, is_active")
+      .select(
+        "id, name, description, milestone_slot, discount_type, discount_value, min_bill_paise, max_discount_paise, validity_days, eligible_menu_item_ids, is_active"
+      )
       .eq("offer_type", "sticker_milestone")
       .eq("is_active", true)
       .order("milestone_slot", { ascending: true }),
@@ -166,17 +175,71 @@ export async function GET() {
       .then(() => {}, () => {});
   }
 
-  const latestUnseenEarn = events.find((ev) => ev.event_type === "earn" && !ev.seen_by_customer);
-
-  const milestones: CustomerMilestoneDto[] = (milestoneRules ?? [])
+  // Auto-heal any missing milestone reward (e.g. 5th sticker 10% off) for un-reversed earned slots
+  const fullMilestoneRules: MilestoneRule[] = (milestoneRules ?? [])
     .filter((r) => r.milestone_slot != null && r.milestone_slot <= boardSize)
     .map((r) => ({
-      slot: Number(r.milestone_slot),
-      title: r.name,
-      label: milestoneBadgeLabel(r),
-      discount_type: r.discount_type as CustomerMilestoneDto["discount_type"],
-      discount_value: Number(r.discount_value),
+      id: String(r.id),
+      name: r.name,
+      milestoneSlot: Number(r.milestone_slot),
+      discountType: r.discount_type as DiscountType,
+      discountValue: Number(r.discount_value),
+      minBillPaise: Number(r.min_bill_paise ?? 0),
+      maxDiscountPaise: r.max_discount_paise != null ? Number(r.max_discount_paise) : null,
+      validityDays: Number(r.validity_days ?? 30),
+      eligibleMenuItemIds: (r.eligible_menu_item_ids as string[] | null) ?? null,
+      description: (r.description as string | null) ?? null,
+      isActive: Boolean(r.is_active),
     }));
+
+  const currentRewards = [...(rewards ?? [])];
+  const missingRewards = findMissingMilestoneRewards({
+    customerId,
+    stickerEvents: events,
+    existingRewards: currentRewards,
+    milestoneRules: fullMilestoneRules,
+  });
+
+  if (missingRewards.length > 0) {
+    for (const mr of missingRewards) {
+      const id = generateUuidV7();
+      const { error: insErr } = await admin.from("rewards").insert({
+        id,
+        ...mr,
+        flagged_after_source_cancel: false,
+        used_bill_id: null,
+        used_at: null,
+        revoked_reason: null,
+      } as never);
+      if (!insErr) {
+        currentRewards.unshift({
+          id,
+          title: mr.title,
+          conditions_text: mr.conditions_text,
+          discount_type: mr.discount_type,
+          discount_value: mr.discount_value,
+          min_bill_paise: mr.min_bill_paise,
+          max_discount_paise: mr.max_discount_paise,
+          status: "ready",
+          expires_at: mr.expires_at,
+          used_at: null,
+          source_type: mr.source_type,
+          source_bill_id: mr.source_bill_id,
+          milestone_slot: mr.milestone_slot,
+        });
+      }
+    }
+  }
+
+  const latestUnseenEarn = events.find((ev) => ev.event_type === "earn" && !ev.seen_by_customer);
+
+  const milestones: CustomerMilestoneDto[] = fullMilestoneRules.map((r) => ({
+    slot: r.milestoneSlot,
+    title: r.name,
+    label: milestoneBadgeLabel({ discount_type: r.discountType, discount_value: r.discountValue }),
+    discount_type: r.discountType,
+    discount_value: r.discountValue,
+  }));
 
   return NextResponse.json({
     authenticated: true,
@@ -194,7 +257,7 @@ export async function GET() {
       total_visits: reconciled.totalVisits,
       total_spent_paise: reconciled.totalSpentPaise,
     },
-    rewards: rewards ?? [],
+    rewards: currentRewards,
     savedCoupons,
     milestones,
     bills: (bills ?? []).slice(0, 20),

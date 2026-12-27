@@ -1,9 +1,14 @@
 import { NextResponse } from "next/server";
 import { requireAdminUser } from "@/lib/auth/admin-guard";
-import { reconcileCustomerLoyaltySnapshot } from "@/lib/domain/loyalty";
+import {
+  findMissingMilestoneRewards,
+  reconcileCustomerLoyaltySnapshot,
+  type MilestoneRule,
+} from "@/lib/domain/loyalty";
 import { resolveBillCollisionNumbers } from "@/lib/domain/numbering";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { DiscountType } from "@/lib/types/domain";
 import { syncPushBatchSchema } from "@/lib/validation";
 
 export async function POST(req: Request) {
@@ -288,24 +293,30 @@ export async function POST(req: Request) {
             ).error
           );
         }
-        if (fyCounter && typeof fyCounter.financial_year === "string") {
-          const fyKey = fyCounter.financial_year;
+        const counterFy =
+          fyCounter && typeof fyCounter.financial_year === "string"
+            ? fyCounter.financial_year
+            : fy;
+        if (counterFy) {
           const effectiveSeq = Math.max(
-            Number(fyCounter.last_bill_seq ?? 0),
+            Number(fyCounter?.last_bill_seq ?? 0),
             Number(safeBill.bill_seq ?? 0)
           );
           const { data: existingFy } = await admin
             .from("fy_bill_counters")
             .select("last_bill_seq, last_token_date, last_token_number")
-            .eq("financial_year", fyKey)
+            .eq("financial_year", counterFy)
             .maybeSingle();
           const nextSeq = Math.max(Number(existingFy?.last_bill_seq ?? 0), effectiveSeq);
-          const inDate = fyCounter.last_token_date ? String(fyCounter.last_token_date) : null;
+          const inDate =
+            fyCounter?.last_token_date
+              ? String(fyCounter.last_token_date)
+              : bDate || null;
           const curDate = existingFy?.last_token_date ? String(existingFy.last_token_date) : null;
           const nextDate =
             inDate && (!curDate || inDate >= curDate) ? inDate : curDate;
           const effectiveTok = Math.max(
-            Number(fyCounter.last_token_number ?? 0),
+            Number(fyCounter?.last_token_number ?? 0),
             Number(safeBill.token_number ?? 0)
           );
           const nextTok =
@@ -318,7 +329,7 @@ export async function POST(req: Request) {
             (
               await admin.from("fy_bill_counters").upsert(
                 {
-                  financial_year: fyKey,
+                  financial_year: counterFy,
                   last_bill_seq: nextSeq,
                   last_token_date: nextDate,
                   last_token_number: nextTok,
@@ -377,6 +388,64 @@ export async function POST(req: Request) {
                 .eq("id", custId)
             ).error
           );
+
+          // Ensure any un-reversed earned milestone slot (e.g. 5th sticker 10% off) has its reward row
+          const [{ data: allEvs }, { data: existingRews }, { data: mRules }] = await Promise.all([
+            admin
+              .from("sticker_events")
+              .select("bill_id, event_type, slot_number, created_at")
+              .eq("customer_id", custId),
+            admin
+              .from("rewards")
+              .select("source_type, source_bill_id, milestone_slot")
+              .eq("customer_id", custId),
+            admin
+              .from("offer_rules")
+              .select(
+                "id, name, description, milestone_slot, discount_type, discount_value, min_bill_paise, max_discount_paise, validity_days, eligible_menu_item_ids, is_active"
+              )
+              .eq("offer_type", "sticker_milestone")
+              .eq("is_active", true),
+          ]);
+          const activeMilestoneRules: MilestoneRule[] = (mRules ?? [])
+            .filter((r) => r.milestone_slot != null && r.milestone_slot <= boardSize)
+            .map((r) => ({
+              id: String(r.id),
+              name: r.name,
+              milestoneSlot: Number(r.milestone_slot),
+              discountType: r.discount_type as DiscountType,
+              discountValue: Number(r.discount_value),
+              minBillPaise: Number(r.min_bill_paise ?? 0),
+              maxDiscountPaise: r.max_discount_paise != null ? Number(r.max_discount_paise) : null,
+              validityDays: Number(r.validity_days ?? 30),
+              eligibleMenuItemIds: (r.eligible_menu_item_ids as string[] | null) ?? null,
+              description: (r.description as string | null) ?? null,
+              isActive: Boolean(r.is_active),
+            }));
+          const missingMilestoneRews = findMissingMilestoneRewards({
+            customerId: custId,
+            stickerEvents: (allEvs ?? []) as Array<{
+              bill_id: string | null;
+              event_type: "earn" | "reverse";
+              slot_number: number;
+              created_at: string | null;
+            }>,
+            existingRewards: existingRews ?? [],
+            milestoneRules: activeMilestoneRules,
+          });
+          for (const mr of missingMilestoneRews) {
+            const { error: rewInsErr } = await admin.from("rewards").insert({
+              id: generateUuidV7(),
+              ...mr,
+              flagged_after_source_cancel: false,
+              used_bill_id: null,
+              used_at: null,
+              revoked_reason: null,
+            } as never);
+            if (rewInsErr && !rewInsErr.message.includes("rewards_milestone_uniq") && rewInsErr.code !== "23505") {
+              throw new Error(rewInsErr.message);
+            }
+          }
         }
         if (usedRewardId) {
           mustOk(

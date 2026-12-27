@@ -192,7 +192,8 @@ async function executePosSync(): Promise<SyncRunResult> {
       .sortBy("client_seq");
 
     if (pending.length > 0) {
-      const batch = pending.slice(0, 50);
+      // Keep batches small (10 events) so Vercel serverless sync calls stay fast and well under timeouts.
+      const batch = pending.slice(0, 10);
       const res = await fetch("/api/pos/sync/push", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

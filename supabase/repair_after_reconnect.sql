@@ -51,6 +51,43 @@ on conflict (bill_id, event_type) do nothing;
 -- 2. Reconcile stale customer sticker, visit, and spend totals from immutable ledgers
 select public.reconcile_all_customer_loyalty() as reconciled_customers;
 
+-- 2b. Backfill any missing milestone rewards (e.g. 5th sticker 10% off / 10th free juice)
+--     for un-reversed earned sticker events whose bill predated the rule or synced partially.
+insert into public.rewards (
+  id, customer_id, offer_rule_id, source_type, source_bill_id, milestone_slot,
+  title, conditions_text, discount_type, discount_value, min_bill_paise,
+  max_discount_paise, eligible_menu_item_ids, status, issued_at, expires_at
+)
+select
+  gen_random_uuid(),
+  se.customer_id,
+  r.id,
+  'sticker_milestone',
+  se.bill_id,
+  r.milestone_slot,
+  r.name,
+  coalesce(r.description, format('Valid for %s days on next bill', r.validity_days)),
+  r.discount_type,
+  r.discount_value,
+  r.min_bill_paise,
+  r.max_discount_paise,
+  r.eligible_menu_item_ids,
+  'ready',
+  se.created_at,
+  se.created_at + make_interval(days => greatest(1, r.validity_days))
+from public.sticker_events se
+join public.offer_rules r
+  on r.offer_type = 'sticker_milestone'
+ and r.is_active = true
+ and r.milestone_slot = se.slot_number
+where se.event_type = 'earn'
+  and se.bill_id is not null
+  and not exists (
+    select 1 from public.sticker_events rev
+    where rev.bill_id = se.bill_id and rev.event_type = 'reverse'
+  )
+on conflict (source_bill_id, milestone_slot) where source_type = 'sticker_milestone' do nothing;
+
 -- 3. Mark expired waiting check-ins as `expired`
 update public.check_ins
 set status = 'expired',

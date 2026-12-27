@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Award, Gift } from "lucide-react";
+import { Award, Check, Gift } from "lucide-react";
 import type { CustomerMilestoneDto } from "@/lib/types/domain";
 import { FRUIT_ORDER, FruitIcon } from "./FruitIllustrations";
 
@@ -16,6 +16,21 @@ interface StickerBoardProps {
 }
 
 const TILTS = [-7, 5, -4, 6, -5, 4, -6, 7, -4, 5];
+
+function ordinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
 
 export function StickerBoard({
   totalSlots = 10,
@@ -94,11 +109,13 @@ export function StickerBoard({
                 className={[
                   "flex aspect-square w-full min-w-[48px] max-w-[68px] items-center justify-center rounded-full transition-colors",
                   filled
-                    ? "bg-cream-soft ring-2 ring-mango shadow-sm"
+                    ? isMilestone
+                      ? "bg-lime/20 ring-2 ring-lime-dark shadow-sm"
+                      : "bg-cream-soft ring-2 ring-mango shadow-sm"
                     : "border-2 border-dashed border-berry-ink/25 bg-cream/70",
                   isMilestone && !filled ? "border-watermelon bg-watermelon/10" : "",
                 ].join(" ")}
-                aria-label={`Slot ${slot}${filled ? ", collected" : ""}${isMilestone ? `, ${badgeLabel} reward` : ""}`}
+                aria-label={`Slot ${slot}${filled ? ", collected" : ""}${isMilestone ? `, ${badgeLabel} reward${filled ? " unlocked" : ""}` : ""}`}
               >
                 {filled ? (
                   <FruitIcon kind={fruit} className="h-9 w-9 sm:h-11 sm:w-11" />
@@ -111,15 +128,55 @@ export function StickerBoard({
                 )}
               </motion.div>
 
+              {isMilestone && filled && (
+                <span
+                  className="absolute -top-0.5 right-0 flex h-5 w-5 items-center justify-center rounded-full bg-lime-dark text-white shadow ring-2 ring-white"
+                  aria-hidden="true"
+                >
+                  <Check className="h-3 w-3 stroke-[3]" />
+                </span>
+              )}
+
               {isMilestone && (
-                <span className="mt-1 rounded-full bg-grape px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                <span
+                  className={[
+                    "mt-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none text-white",
+                    filled ? "bg-lime-dark" : "bg-grape",
+                  ].join(" ")}
+                >
                   {badgeLabel}
+                  {filled ? " ✓" : ""}
                 </span>
               )}
             </div>
           );
         })}
       </div>
+
+      {orderedMilestoneSlots.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-dashed border-berry-ink/15 pt-2.5">
+          {orderedMilestoneSlots.map((slot) => {
+            const label = milestoneMap.get(slot)!;
+            const unlocked = filledCount >= slot;
+            const left = slot - filledCount;
+            return (
+              <span
+                key={`summary-${slot}`}
+                className={[
+                  "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold",
+                  unlocked
+                    ? "bg-lime/25 text-[#23410B]"
+                    : "bg-cream-soft text-grape",
+                ].join(" ")}
+              >
+                {unlocked && <Check className="h-3 w-3 stroke-[3]" aria-hidden="true" />}
+                {ordinal(slot)}: {label}
+                {!unlocked && left > 0 ? ` (${left} more)` : ""}
+              </span>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

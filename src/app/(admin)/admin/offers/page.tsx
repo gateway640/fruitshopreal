@@ -32,6 +32,7 @@ import {
   enqueueEntitySync,
   generateCouponBatchLocal,
 } from "@/lib/offline/repository";
+import { broadcastSyncPulse } from "@/lib/offline/saved-coupons";
 import type {
   CouponRecord,
   OfferRuleRecord,
@@ -269,9 +270,14 @@ export default function AdminOffersPage() {
     await enqueueEntitySync("offer_rule", "upsert", updated as unknown as Record<string, unknown>);
     setEditingRule(null);
     setIsNewRule(false);
-    setNotice(`Saved offer "${updated.name}".`);
+    setNotice(
+      updated.offer_type === "sticker_milestone"
+        ? `Saved "${updated.name}" — Customer Sticker Board will update automatically.`
+        : `Saved offer "${updated.name}".`
+    );
     await refreshSyncStatus();
     void triggerSync();
+    broadcastSyncPulse("offer_rule_updated");
     bumpRevision();
   }
 
@@ -715,6 +721,11 @@ export default function AdminOffersPage() {
                     {r.min_bill_paise > 0 ? ` · Min ${formatInr(r.min_bill_paise)}` : ""}
                     {r.max_discount_paise ? ` · Max ${formatInr(r.max_discount_paise)}` : ""}
                   </p>
+                  {r.offer_type === "sticker_milestone" && r.milestone_slot && (
+                    <p className="mt-1 text-[11px] font-semibold text-pos-muted">
+                      Shown on Customer Sticker Board (Slot #{r.milestone_slot})
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -763,9 +774,34 @@ export default function AdminOffersPage() {
                 required
                 value={editingRule.name}
                 onChange={(e) => setEditingRule({ ...editingRule, name: e.target.value })}
-                placeholder="e.g. Weekend 15% Off"
+                placeholder="e.g. 5th Sticker: 10% Off"
                 className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-3 text-xs"
               />
+            </label>
+            <label className="block text-xs font-bold">
+              Offer Type
+              <select
+                value={editingRule.offer_type}
+                onChange={(e) => {
+                  const nextType = e.target.value as OfferRuleRecord["offer_type"];
+                  setEditingRule({
+                    ...editingRule,
+                    offer_type: nextType,
+                    milestone_slot:
+                      nextType === "sticker_milestone"
+                        ? editingRule.milestone_slot ?? 5
+                        : null,
+                  });
+                }}
+                className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2 text-xs"
+              >
+                <option value="bill_amount">Bill-amount auto offer</option>
+                <option value="sticker_milestone">Sticker Board milestone (e.g. 5th / 10th)</option>
+                <option value="welcome">Welcome reward</option>
+                <option value="referral_referrer">Referral reward</option>
+                <option value="birthday">Birthday offer</option>
+                <option value="custom">Custom rule</option>
+              </select>
             </label>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <label className="font-bold">
@@ -790,16 +826,13 @@ export default function AdminOffersPage() {
                   Value ({editingRule.discount_type === "percent" ? "%" : "₹"})
                   <input
                     type="number"
-                    min="1"
-                    value={
-                      editingRule.discount_type === "percent"
-                        ? editingRule.discount_value / 100
-                        : editingRule.discount_value / 100
-                    }
+                    step="any"
+                    min="0.5"
+                    value={editingRule.discount_value / 100}
                     onChange={(e) =>
                       setEditingRule({
                         ...editingRule,
-                        discount_value: Math.round(Number(e.target.value || 0) * 100),
+                        discount_value: Math.max(1, Math.round(Number(e.target.value || 0) * 100)),
                       })
                     }
                     className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 tabular-nums"
@@ -871,6 +904,11 @@ export default function AdminOffersPage() {
                 </label>
               )}
             </div>
+            {editingRule.offer_type === "sticker_milestone" && (
+              <p className="rounded-[8px] bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800">
+                Updates the Customer Sticker Board live &amp; unlocks on the next bill after reaching this slot.
+              </p>
+            )}
             <button
               type="submit"
               className="h-11 w-full rounded-[10px] bg-pos-primary text-xs font-extrabold text-white"
