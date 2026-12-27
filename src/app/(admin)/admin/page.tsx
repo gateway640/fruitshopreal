@@ -704,7 +704,11 @@ function AdminBillingPageInner() {
       : null;
 
   return (
-    <main className="flex h-full min-h-0 flex-1 flex-col">
+    <main
+      className={`flex min-h-0 flex-1 flex-col overflow-hidden ${
+        authRequired && isOnline ? "h-[calc(100dvh-40px)]" : "h-dvh"
+      }`}
+    >
       {/* Clean Header */}
       <header className="no-print flex h-13 shrink-0 items-center justify-between border-b border-pos-border bg-pos-surface px-4">
         <div className="flex items-center gap-3">
