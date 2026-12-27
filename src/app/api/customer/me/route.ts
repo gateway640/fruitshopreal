@@ -58,6 +58,7 @@ export async function GET() {
     { data: stickerEvents },
     { data: milestoneRules },
     { data: activeCheckIn },
+    { data: stickerRuleSetting },
     savedCoupons,
   ] = await Promise.all([
     admin
@@ -80,7 +81,7 @@ export async function GET() {
       .select("id, bill_number, business_date, token_number, subtotal_paise, discount_paise, total_paise, status, paid_at")
       .eq("customer_id", customerId)
       .order("paid_at", { ascending: false })
-      .limit(200),
+      .limit(500),
     admin
       .from("referrals")
       .select(
@@ -90,7 +91,7 @@ export async function GET() {
       .order("created_at", { ascending: false }),
     admin
       .from("sticker_events")
-      .select("id, event_type, delta, slot_number, seen_by_customer, created_at")
+      .select("id, bill_id, event_type, delta, slot_number, seen_by_customer, created_at")
       .eq("customer_id", customerId)
       .order("created_at", { ascending: false })
       .limit(500),
@@ -109,6 +110,11 @@ export async function GET() {
       .order("checked_in_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
+    admin
+      .from("shop_settings")
+      .select("min_bill_for_sticker_paise")
+      .eq("id", 1)
+      .maybeSingle(),
     loadSavedCouponsForCustomer(customerId),
   ]);
 
@@ -119,6 +125,7 @@ export async function GET() {
   const paidBills = (bills ?? []).filter((b) => b.status === "paid");
   const events = (stickerEvents ?? []) as Array<{
     id: string;
+    bill_id: string | null;
     event_type: "earn" | "reverse";
     delta: number;
     slot_number: number;
@@ -132,12 +139,21 @@ export async function GET() {
     storedTotalVisits: Number(customer.total_visits ?? 0),
     storedTotalSpentPaise: Number(customer.total_spent_paise ?? 0),
     boardSize,
+    minBillForStickerPaise: Number(stickerRuleSetting?.min_bill_for_sticker_paise ?? 0),
     stickerEvents: events,
     paidBills,
   });
 
-  // Best-effort heal of stale `customers` summary row when ledger disagrees (e.g. legacy synced bill)
-  if (reconciled.isStale) {
+  // Never downgrade `customers` on a read if stored total is higher without a cancellation event.
+  const storedTotalStickers =
+    Number(customer.completed_boards ?? 0) * boardSize + Number(customer.current_stickers ?? 0);
+  const hasAnyReversal = events.some((e) => e.event_type === "reverse");
+  const shouldHealUp =
+    reconciled.totalNetStickers > storedTotalStickers ||
+    reconciled.totalVisits > Number(customer.total_visits ?? 0) ||
+    reconciled.totalSpentPaise > Number(customer.total_spent_paise ?? 0);
+
+  if (reconciled.isStale && (shouldHealUp || hasAnyReversal)) {
     admin
       .from("customers")
       .update({

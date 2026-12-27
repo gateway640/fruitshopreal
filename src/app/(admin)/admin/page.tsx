@@ -85,7 +85,16 @@ function avatarColor(id: string) {
 function AdminBillingPageInner() {
   const searchParams = useSearchParams();
   const initialCustomerParam = searchParams.get("customer");
-  const { ready, isOnline, authRequired, triggerSync, dataRevision, bumpRevision, refreshSyncStatus } = usePos();
+  const {
+    ready,
+    isOnline,
+    authRequired,
+    syncStatus,
+    triggerSync,
+    dataRevision,
+    bumpRevision,
+    refreshSyncStatus,
+  } = usePos();
 
   const [settings, setSettings] = useState<ShopSettingsRecord | null>(null);
   const [nextBillPreview, setNextBillPreview] = useState("FJ2627-00001");
@@ -738,6 +747,24 @@ function AdminBillingPageInner() {
         </Link>
       </header>
 
+      {syncStatus.failedCount > 0 && (
+        <div
+          role="alert"
+          className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-pos-danger/30 bg-pos-danger-bg px-4 py-2 text-xs font-semibold text-pos-danger"
+        >
+          <span>
+            {syncStatus.failedCount} bill/update{syncStatus.failedCount === 1 ? "" : "s"} did not sync to customer phones yet
+            {syncStatus.lastError ? ` (${syncStatus.lastError})` : ""}.
+          </span>
+          <button
+            type="button"
+            onClick={() => void triggerSync()}
+            className="rounded-[8px] bg-pos-danger px-3 py-1 text-[11px] font-bold text-white"
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
       {errorMsg && (
         <div className="no-print flex items-center justify-between bg-pos-danger-bg px-4 py-2 text-xs font-semibold text-pos-danger">
           <span>{errorMsg}</span>

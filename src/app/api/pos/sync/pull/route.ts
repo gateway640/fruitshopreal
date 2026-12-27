@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminUser } from "@/lib/auth/admin-guard";
+import { reconcileCustomerLoyaltySnapshot } from "@/lib/domain/loyalty";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export async function GET(req: Request) {
@@ -107,10 +108,57 @@ export async function GET(req: Request) {
   });
 
   const resolvedChecks = (resolvedChecksRes.data ?? []) as Array<Record<string, unknown>>;
+  const customerList = [...customerMap.values()];
+
+  // Reconcile pulled customers against sticker_events + paid bills so Admin & Customer always match
+  if (customerList.length > 0) {
+    const custIds = customerList.map((c) => String(c.id));
+    const boardSize = Math.max(2, Number(settingsRes.data?.sticker_board_size ?? 10));
+    const minBill = Number(settingsRes.data?.min_bill_for_sticker_paise ?? 0);
+    const [{ data: allEvents }, { data: allPaidBills }] = await Promise.all([
+      admin.from("sticker_events").select("customer_id, bill_id, event_type, delta").in("customer_id", custIds),
+      admin.from("bills").select("id, customer_id, subtotal_paise, total_paise").in("customer_id", custIds).eq("status", "paid"),
+    ]);
+
+    const eventsByCust = new Map<string, Array<{ bill_id: string | null; event_type: "earn" | "reverse"; delta: number }>>();
+    for (const ev of allEvents ?? []) {
+      const list = eventsByCust.get(ev.customer_id) ?? [];
+      list.push({ bill_id: ev.bill_id, event_type: ev.event_type as "earn" | "reverse", delta: ev.delta });
+      eventsByCust.set(ev.customer_id, list);
+    }
+    const billsByCust = new Map<string, Array<{ id: string; subtotal_paise: number | null; total_paise: number }>>();
+    for (const b of allPaidBills ?? []) {
+      if (!b.customer_id) continue;
+      const list = billsByCust.get(b.customer_id) ?? [];
+      list.push({ id: b.id, subtotal_paise: b.subtotal_paise, total_paise: b.total_paise });
+      billsByCust.set(b.customer_id, list);
+    }
+
+    for (const c of customerList) {
+      const id = String(c.id);
+      const evs = eventsByCust.get(id) ?? [];
+      const bList = billsByCust.get(id) ?? [];
+      if (evs.length === 0 && bList.length === 0) continue;
+      const rec = reconcileCustomerLoyaltySnapshot({
+        storedCurrentStickers: Number(c.current_stickers ?? 0),
+        storedCompletedBoards: Number(c.completed_boards ?? 0),
+        storedTotalVisits: Number(c.total_visits ?? 0),
+        storedTotalSpentPaise: Number(c.total_spent_paise ?? 0),
+        boardSize,
+        minBillForStickerPaise: minBill,
+        stickerEvents: evs,
+        paidBills: bList,
+      });
+      c.current_stickers = rec.currentStickers;
+      c.completed_boards = rec.completedBoards;
+      c.total_visits = rec.totalVisits;
+      c.total_spent_paise = rec.totalSpentPaise;
+    }
+  }
 
   return NextResponse.json({
     serverTime,
-    customers: [...customerMap.values()],
+    customers: customerList,
     check_ins: [...activeWaiting, ...resolvedChecks],
     referrals: referralsRes.data ?? [],
     rewards: rewardsRes.data ?? [],

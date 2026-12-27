@@ -22,6 +22,7 @@ describe("Customer sticker reconciliation against immutable ledger", () => {
       totalNetStickers: 1,
       totalVisits: 1,
       totalSpentPaise: 14400,
+      missingBillIds: [],
       isStale: true,
     });
   });
@@ -56,6 +57,58 @@ describe("Customer sticker reconciliation against immutable ledger", () => {
     });
     expect(res.isStale).toBe(false);
     expect(res.currentStickers).toBe(3);
+  });
+
+  it("never drops a 4th sticker when 4 paid bills exist but only 3 sticker_events synced", () => {
+    const res = reconcileCustomerLoyaltySnapshot({
+      storedCurrentStickers: 4,
+      storedCompletedBoards: 0,
+      storedTotalVisits: 4,
+      storedTotalSpentPaise: 60000,
+      boardSize: 10,
+      minBillForStickerPaise: 0,
+      stickerEvents: [
+        { bill_id: "b1", event_type: "earn", delta: 1 },
+        { bill_id: "b2", event_type: "earn", delta: 1 },
+        { bill_id: "b3", event_type: "earn", delta: 1 },
+      ],
+      paidBills: [
+        { id: "b1", subtotal_paise: 15000, total_paise: 15000 },
+        { id: "b2", subtotal_paise: 15000, total_paise: 15000 },
+        { id: "b3", subtotal_paise: 15000, total_paise: 15000 },
+        { id: "b4", subtotal_paise: 15000, total_paise: 15000 },
+      ],
+    });
+    expect(res.currentStickers).toBe(4);
+    expect(res.totalVisits).toBe(4);
+    expect(res.missingBillIds).toEqual(["b4"]);
+    expect(res.isStale).toBe(false);
+  });
+
+  it("respects minBillForStickerPaise and never counts cancelled bills (absent from paidBills)", () => {
+    const res = reconcileCustomerLoyaltySnapshot({
+      storedCurrentStickers: 3,
+      storedCompletedBoards: 0,
+      storedTotalVisits: 4,
+      storedTotalSpentPaise: 47000,
+      boardSize: 10,
+      minBillForStickerPaise: 5000,
+      stickerEvents: [
+        { bill_id: "b1", event_type: "earn", delta: 1 },
+        { bill_id: "b2", event_type: "earn", delta: 1 },
+        { bill_id: "b3", event_type: "earn", delta: 1 },
+        { bill_id: "b-cancelled", event_type: "earn", delta: 1 },
+        { bill_id: "b-cancelled", event_type: "reverse", delta: -1 },
+      ],
+      paidBills: [
+        { id: "b1", subtotal_paise: 15000, total_paise: 15000 },
+        { id: "b2", subtotal_paise: 15000, total_paise: 15000 },
+        { id: "b3", subtotal_paise: 15000, total_paise: 15000 },
+        { id: "b-tiny", subtotal_paise: 2000, total_paise: 2000 },
+      ],
+    });
+    expect(res.currentStickers).toBe(3);
+    expect(res.missingBillIds).toEqual([]);
   });
 });
 

@@ -118,31 +118,58 @@ export function reconcileCustomerLoyaltySnapshot(params: {
   storedTotalVisits: number;
   storedTotalSpentPaise: number;
   boardSize: number;
-  stickerEvents: ReadonlyArray<{ event_type: "earn" | "reverse"; delta: number }>;
-  paidBills?: ReadonlyArray<{ total_paise: number }>;
+  minBillForStickerPaise?: number;
+  stickerEvents: ReadonlyArray<{ bill_id?: string | null; event_type: "earn" | "reverse"; delta: number }>;
+  paidBills?: ReadonlyArray<{ id?: string; subtotal_paise?: number | null; total_paise: number }>;
 }): {
   currentStickers: number;
   completedBoards: number;
   totalNetStickers: number;
   totalVisits: number;
   totalSpentPaise: number;
+  missingBillIds: string[];
   isStale: boolean;
 } {
   const safeBoardSize = Math.max(2, params.boardSize);
-  const storedTotalStickers = Math.max(0, params.storedCompletedBoards * safeBoardSize + params.storedCurrentStickers);
+  const minBill = Math.max(0, Number(params.minBillForStickerPaise ?? 0));
+  const storedTotalStickers = Math.max(
+    0,
+    params.storedCompletedBoards * safeBoardSize + params.storedCurrentStickers
+  );
 
-  let totalNetStickers = storedTotalStickers;
-  if (params.stickerEvents.length > 0) {
-    const ledgerNet = Math.max(
-      0,
-      params.stickerEvents.reduce((sum, ev) => sum + (ev.event_type === "earn" ? Math.abs(ev.delta || 1) : -Math.abs(ev.delta || 1)), 0)
-    );
-    totalNetStickers = ledgerNet;
+  // 1. Net stickers from explicit sticker_events ledger (earn +1, reverse -1)
+  const eventBillIds = new Set<string>();
+  let ledgerNet = 0;
+  for (const ev of params.stickerEvents) {
+    if (ev.bill_id) eventBillIds.add(ev.bill_id);
+    ledgerNet += ev.event_type === "earn" ? Math.abs(ev.delta || 1) : -Math.abs(ev.delta || 1);
+  }
+  ledgerNet = Math.max(0, ledgerNet);
+
+  // 2. Include any qualifying `paid` bill missing a sticker_events row (e.g. partial sync!)
+  //    Cancelled bills are never in `paidBills`, so they are never double-counted or resurrected.
+  const missingBillIds: string[] = [];
+  let missingCount = 0;
+  if (params.paidBills && params.paidBills.length > 0) {
+    const canMatchByBillId = params.stickerEvents.every((ev) => ev.bill_id != null);
+    if (canMatchByBillId) {
+      for (const b of params.paidBills) {
+        if (!b.id || eventBillIds.has(b.id)) continue;
+        const qualifyingAmount = Number(b.subtotal_paise ?? b.total_paise ?? 0);
+        if (qualifyingAmount >= minBill) {
+          missingBillIds.push(b.id);
+          missingCount += 1;
+        }
+      }
+    }
   }
 
-  const currentStickers = totalNetStickers % safeBoardSize;
-  const completedBoards = Math.floor(totalNetStickers / safeBoardSize);
+  let totalNetStickers = storedTotalStickers;
+  if (params.stickerEvents.length > 0 || missingCount > 0) {
+    totalNetStickers = ledgerNet + missingCount;
+  }
 
+  // Also ensure totalVisits / totalSpent reflect paidBills ledger when available
   let totalVisits = Math.max(0, params.storedTotalVisits);
   let totalSpentPaise = Math.max(0, params.storedTotalSpentPaise);
   if (params.paidBills && params.paidBills.length > 0) {
@@ -153,6 +180,9 @@ export function reconcileCustomerLoyaltySnapshot(params: {
       totalSpentPaise = billSpend;
     }
   }
+
+  const currentStickers = totalNetStickers % safeBoardSize;
+  const completedBoards = Math.floor(totalNetStickers / safeBoardSize);
 
   const isStale =
     currentStickers !== params.storedCurrentStickers ||
@@ -166,6 +196,7 @@ export function reconcileCustomerLoyaltySnapshot(params: {
     totalNetStickers,
     totalVisits,
     totalSpentPaise,
+    missingBillIds,
     isStale,
   };
 }

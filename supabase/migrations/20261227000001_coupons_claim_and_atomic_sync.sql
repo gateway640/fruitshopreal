@@ -10,7 +10,8 @@ create index if not exists coupons_claimed_customer_idx
   on public.coupons (claimed_by_customer_id, status, expires_at)
   where claimed_by_customer_id is not null;
 
--- Reconcile a single customer's summary counters from the immutable sticker_events & bills ledgers.
+-- Reconcile a single customer's summary counters from BOTH sticker_events AND qualifying paid bills.
+-- Never drops an earned sticker when a paid bill is missing its sticker_events row!
 create or replace function public.reconcile_customer_loyalty(p_customer_id uuid)
 returns table (
   customer_id       uuid,
@@ -25,26 +26,44 @@ set search_path = ''
 as $$
 declare
   v_board_size    integer;
+  v_min_bill      bigint;
   v_has_events    boolean;
+  v_event_net     integer;
+  v_missing_bills integer;
   v_net_stickers  integer;
   v_paid_visits   integer;
   v_paid_spend    bigint;
   v_cur_stickers  integer;
   v_comp_boards   integer;
 begin
-  select greatest(2, coalesce(s.sticker_board_size, 10))
-    into v_board_size
+  select
+    greatest(2, coalesce(s.sticker_board_size, 10)),
+    greatest(0, coalesce(s.min_bill_for_sticker_paise, 0))
+    into v_board_size, v_min_bill
   from public.shop_settings s
   where s.id = 1;
 
   v_board_size := coalesce(v_board_size, 10);
+  v_min_bill := coalesce(v_min_bill, 0);
 
   select
     count(*) > 0,
     greatest(0, coalesce(sum(case when se.event_type = 'earn' then abs(se.delta) else -abs(se.delta) end), 0))::integer
-  into v_has_events, v_net_stickers
+  into v_has_events, v_event_net
   from public.sticker_events se
   where se.customer_id = p_customer_id;
+
+  select count(*)::integer
+    into v_missing_bills
+  from public.bills b
+  where b.customer_id = p_customer_id
+    and b.status = 'paid'
+    and b.subtotal_paise >= v_min_bill
+    and not exists (
+      select 1
+      from public.sticker_events se
+      where se.bill_id = b.id
+    );
 
   select
     count(*)::integer,
@@ -54,7 +73,9 @@ begin
   where b.customer_id = p_customer_id
     and b.status = 'paid';
 
-  if v_has_events then
+  v_net_stickers := v_event_net + coalesce(v_missing_bills, 0);
+
+  if v_has_events or coalesce(v_missing_bills, 0) > 0 then
     v_cur_stickers := v_net_stickers % v_board_size;
     v_comp_boards := v_net_stickers / v_board_size;
   else

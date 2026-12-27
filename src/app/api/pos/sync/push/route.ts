@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminUser } from "@/lib/auth/admin-guard";
+import { reconcileCustomerLoyaltySnapshot } from "@/lib/domain/loyalty";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { syncPushBatchSchema } from "@/lib/validation";
 
@@ -54,18 +55,77 @@ export async function POST(req: Request) {
         const usedCouponId = typeof p.used_coupon_id === "string" ? p.used_coupon_id : null;
         const paidAt = String(bill.paid_at ?? nowIso);
 
-        mustOk((await admin.from("bills").upsert(bill as never, { onConflict: "id" })).error);
+        // Sanitize optional FK references that may only exist locally on the tablet
+        // (all display snapshots are preserved on bills / bill_lines / bill_line_addons).
+        const safeBill = { ...bill };
+        if (typeof safeBill.check_in_id === "string") {
+          const { data: ci } = await admin.from("check_ins").select("id").eq("id", safeBill.check_in_id).maybeSingle();
+          if (!ci) safeBill.check_in_id = null;
+        }
+        if (typeof safeBill.applied_offer_rule_id === "string") {
+          const { data: orow } = await admin.from("offer_rules").select("id").eq("id", safeBill.applied_offer_rule_id).maybeSingle();
+          if (!orow) safeBill.applied_offer_rule_id = null;
+        }
+        if (typeof safeBill.applied_reward_id === "string") {
+          const { data: rrow } = await admin.from("rewards").select("id").eq("id", safeBill.applied_reward_id).maybeSingle();
+          if (!rrow) safeBill.applied_reward_id = null;
+        }
+        if (typeof safeBill.applied_coupon_id === "string") {
+          const { data: crow } = await admin.from("coupons").select("id").eq("id", safeBill.applied_coupon_id).maybeSingle();
+          if (!crow) safeBill.applied_coupon_id = null;
+        }
+
+        const billUpsertErr = (await admin.from("bills").upsert(safeBill as never, { onConflict: "id" })).error;
+        if (billUpsertErr) {
+          throw new Error(`Bill ${String(bill.bill_number ?? "")} failed to sync: ${billUpsertErr.message}`);
+        }
+
         if (lines.length) {
-          mustOk((await admin.from("bill_lines").upsert(lines as never[], { onConflict: "id" })).error);
+          const itemIds = [...new Set(lines.map((l) => l.menu_item_id).filter((v): v is string => typeof v === "string"))];
+          const sizeIds = [...new Set(lines.map((l) => l.size_id).filter((v): v is string => typeof v === "string"))];
+          const [validItemsRes, validSizesRes] = await Promise.all([
+            itemIds.length ? admin.from("menu_items").select("id").in("id", itemIds) : Promise.resolve({ data: [] as Array<{ id: string }> }),
+            sizeIds.length ? admin.from("item_sizes").select("id").in("id", sizeIds) : Promise.resolve({ data: [] as Array<{ id: string }> }),
+          ]);
+          const validItemSet = new Set((validItemsRes.data ?? []).map((r) => r.id));
+          const validSizeSet = new Set((validSizesRes.data ?? []).map((r) => r.id));
+          const safeLines = lines.map((l) => ({
+            ...l,
+            menu_item_id: typeof l.menu_item_id === "string" && validItemSet.has(l.menu_item_id) ? l.menu_item_id : null,
+            size_id: typeof l.size_id === "string" && validSizeSet.has(l.size_id) ? l.size_id : null,
+          }));
+          mustOk((await admin.from("bill_lines").upsert(safeLines as never[], { onConflict: "id" })).error);
         }
         if (addons.length) {
-          mustOk((await admin.from("bill_line_addons").upsert(addons as never[], { onConflict: "id" })).error);
+          const addonIds = [...new Set(addons.map((a) => a.addon_id).filter((v): v is string => typeof v === "string"))];
+          const { data: validAddons } = addonIds.length
+            ? await admin.from("addons").select("id").in("id", addonIds)
+            : { data: [] as Array<{ id: string }> };
+          const validAddonSet = new Set((validAddons ?? []).map((r) => r.id));
+          const safeAddons = addons.map((a) => ({
+            ...a,
+            addon_id: typeof a.addon_id === "string" && validAddonSet.has(a.addon_id) ? a.addon_id : null,
+          }));
+          mustOk((await admin.from("bill_line_addons").upsert(safeAddons as never[], { onConflict: "id" })).error);
         }
         if (payment) {
           mustOk((await admin.from("payments").upsert(payment as never, { onConflict: "id" })).error);
         }
         if (movements.length) {
-          mustOk((await admin.from("stock_movements").upsert(movements as never[], { onConflict: "id" })).error);
+          const stkIds = [...new Set(movements.map((m) => m.stock_item_id).filter((v): v is string => typeof v === "string"))];
+          const { data: validStk } = stkIds.length
+            ? await admin.from("stock_items").select("id").in("id", stkIds)
+            : { data: [] as Array<{ id: string }> };
+          const validStkSet = new Set((validStk ?? []).map((r) => r.id));
+          const safeMovs = movements.filter(
+            (m) => typeof m.stock_item_id === "string" && validStkSet.has(m.stock_item_id)
+          );
+          if (safeMovs.length) {
+            const { error: movErr } = await admin.from("stock_movements").upsert(safeMovs as never[], { onConflict: "id" });
+            if (movErr && !movErr.message.includes("stock_movements_bill_deduct_uniq")) {
+              throw new Error(movErr.message);
+            }
+          }
         }
         for (const sq of stockQtyUpdates) {
           mustOk(
@@ -110,7 +170,10 @@ export async function POST(req: Request) {
           );
         }
         if (stickerEvent) {
-          mustOk((await admin.from("sticker_events").upsert(stickerEvent as never, { onConflict: "id" })).error);
+          mustOk(
+            (await admin.from("sticker_events").upsert(stickerEvent as never, { onConflict: "bill_id,event_type" }))
+              .error
+          );
         }
         if (newRewards.length) {
           mustOk((await admin.from("rewards").upsert(newRewards as never[], { onConflict: "id" })).error);
@@ -120,41 +183,34 @@ export async function POST(req: Request) {
         }
         if (updatedCustomer) {
           const custId = String(updatedCustomer.id);
-          // Reconcile against server ledger so a stale tablet snapshot can never regress earned stickers
+          // Reconcile against BOTH sticker_events AND qualifying paid bills so a sticker is NEVER dropped
           const [{ data: events }, { data: paidBills }, { data: settings }] = await Promise.all([
-            admin.from("sticker_events").select("event_type, delta").eq("customer_id", custId),
-            admin.from("bills").select("total_paise").eq("customer_id", custId).eq("status", "paid"),
-            admin.from("shop_settings").select("sticker_board_size").eq("id", 1).maybeSingle(),
+            admin.from("sticker_events").select("bill_id, event_type, delta").eq("customer_id", custId),
+            admin.from("bills").select("id, subtotal_paise, total_paise").eq("customer_id", custId).eq("status", "paid"),
+            admin.from("shop_settings").select("sticker_board_size, min_bill_for_sticker_paise").eq("id", 1).maybeSingle(),
           ]);
           const boardSize = Math.max(2, Number(settings?.sticker_board_size ?? 10));
-          const netStickers = Math.max(
-            0,
-            (events ?? []).reduce(
-              (sum, row) => sum + (row.event_type === "earn" ? Math.abs(row.delta || 1) : -Math.abs(row.delta || 1)),
-              0
-            )
-          );
-          const hasEvents = Array.isArray(events) && events.length > 0;
-          const visits = Array.isArray(paidBills) && paidBills.length > 0
-            ? paidBills.length
-            : Number(updatedCustomer.total_visits ?? 0);
-          const spend = Array.isArray(paidBills) && paidBills.length > 0
-            ? paidBills.reduce((s, b) => s + Number(b.total_paise ?? 0), 0)
-            : Number(updatedCustomer.total_spent_paise ?? 0);
+          const minBill = Number(settings?.min_bill_for_sticker_paise ?? 0);
+          const rec = reconcileCustomerLoyaltySnapshot({
+            storedCurrentStickers: Number(updatedCustomer.current_stickers ?? 0),
+            storedCompletedBoards: Number(updatedCustomer.completed_boards ?? 0),
+            storedTotalVisits: Number(updatedCustomer.total_visits ?? 0),
+            storedTotalSpentPaise: Number(updatedCustomer.total_spent_paise ?? 0),
+            boardSize,
+            minBillForStickerPaise: minBill,
+            stickerEvents: (events ?? []) as Array<{ bill_id: string | null; event_type: "earn" | "reverse"; delta: number }>,
+            paidBills: (paidBills ?? []) as Array<{ id: string; subtotal_paise: number | null; total_paise: number }>,
+          });
 
           mustOk(
             (
               await admin
                 .from("customers")
                 .update({
-                  current_stickers: hasEvents
-                    ? netStickers % boardSize
-                    : Number(updatedCustomer.current_stickers ?? 0),
-                  completed_boards: hasEvents
-                    ? Math.floor(netStickers / boardSize)
-                    : Number(updatedCustomer.completed_boards ?? 0),
-                  total_visits: visits,
-                  total_spent_paise: spend,
+                  current_stickers: rec.currentStickers,
+                  completed_boards: rec.completedBoards,
+                  total_visits: rec.totalVisits,
+                  total_spent_paise: rec.totalSpentPaise,
                   last_visit_at: updatedCustomer.last_visit_at
                     ? String(updatedCustomer.last_visit_at)
                     : paidAt,
@@ -257,33 +313,39 @@ export async function POST(req: Request) {
         }
         const reverseStickerEvent = p.reverse_sticker_event as Record<string, unknown> | null | undefined;
         if (reverseStickerEvent) {
-          mustOk((await admin.from("sticker_events").upsert(reverseStickerEvent as never, { onConflict: "id" })).error);
+          mustOk(
+            (await admin.from("sticker_events").upsert(reverseStickerEvent as never, { onConflict: "bill_id,event_type" }))
+              .error
+          );
         }
         const updatedCustomer = p.updated_customer as Record<string, unknown> | null | undefined;
         if (updatedCustomer && typeof updatedCustomer.id === "string") {
           const custId = updatedCustomer.id;
           const [{ data: events }, { data: paidBills }, { data: settings }] = await Promise.all([
-            admin.from("sticker_events").select("event_type, delta").eq("customer_id", custId),
-            admin.from("bills").select("total_paise").eq("customer_id", custId).eq("status", "paid"),
-            admin.from("shop_settings").select("sticker_board_size").eq("id", 1).maybeSingle(),
+            admin.from("sticker_events").select("bill_id, event_type, delta").eq("customer_id", custId),
+            admin.from("bills").select("id, subtotal_paise, total_paise").eq("customer_id", custId).eq("status", "paid"),
+            admin.from("shop_settings").select("sticker_board_size, min_bill_for_sticker_paise").eq("id", 1).maybeSingle(),
           ]);
           const boardSize = Math.max(2, Number(settings?.sticker_board_size ?? 10));
-          const netStickers = Math.max(
-            0,
-            (events ?? []).reduce(
-              (sum, row) => sum + (row.event_type === "earn" ? Math.abs(row.delta || 1) : -Math.abs(row.delta || 1)),
-              0
-            )
-          );
+          const rec = reconcileCustomerLoyaltySnapshot({
+            storedCurrentStickers: Number(updatedCustomer.current_stickers ?? 0),
+            storedCompletedBoards: Number(updatedCustomer.completed_boards ?? 0),
+            storedTotalVisits: Number(updatedCustomer.total_visits ?? 0),
+            storedTotalSpentPaise: Number(updatedCustomer.total_spent_paise ?? 0),
+            boardSize,
+            minBillForStickerPaise: Number(settings?.min_bill_for_sticker_paise ?? 0),
+            stickerEvents: (events ?? []) as Array<{ bill_id: string | null; event_type: "earn" | "reverse"; delta: number }>,
+            paidBills: (paidBills ?? []) as Array<{ id: string; subtotal_paise: number | null; total_paise: number }>,
+          });
           mustOk(
             (
               await admin
                 .from("customers")
                 .update({
-                  current_stickers: netStickers % boardSize,
-                  completed_boards: Math.floor(netStickers / boardSize),
-                  total_visits: (paidBills ?? []).length,
-                  total_spent_paise: (paidBills ?? []).reduce((s, b) => s + Number(b.total_paise ?? 0), 0),
+                  current_stickers: rec.currentStickers,
+                  completed_boards: rec.completedBoards,
+                  total_visits: rec.totalVisits,
+                  total_spent_paise: rec.totalSpentPaise,
                 })
                 .eq("id", custId)
             ).error
