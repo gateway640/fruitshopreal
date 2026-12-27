@@ -14,10 +14,10 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 import {
-  MangoIcon,
   StrawberryIcon,
   WatermelonIcon,
 } from "@/components/customer/FruitIllustrations";
+import { BrandLogo } from "@/components/shared/BrandLogo";
 import { StickerBoard } from "@/components/customer/StickerBoard";
 import { formatInr } from "@/lib/domain/money";
 import { useCustomerMe } from "@/lib/hooks/useCustomerMe";
@@ -57,7 +57,7 @@ export default function CustomerHomePage() {
     }
   }
 
-  const shopName = data?.shop.shop_name ?? "FreshSip Juice Bar";
+  const shopName = data?.shop.shop_name ?? "Fresh Juice Point";
   const tagline = data?.shop.tagline ?? "Pressed fresh every glass";
   const boardSize = data?.shop.sticker_board_size ?? 10;
   const nowMs = loadedAtMs || 0;
@@ -80,9 +80,7 @@ export default function CustomerHomePage() {
     <main className="flex flex-col gap-5 pb-4">
       <header className="flex items-center justify-between gap-2">
         <Link href="/" className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-mango shadow-sm">
-            <MangoIcon className="h-8 w-8" />
-          </div>
+          <BrandLogo src={data?.shop.logo_url} alt={shopName} size={46} priority className="drop-shadow-sm" />
           <div className="min-w-0">
             <p className="truncate font-display text-xl font-extrabold leading-none text-berry-ink">
               {shopName}

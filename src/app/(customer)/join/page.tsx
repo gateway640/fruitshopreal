@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { ArrowLeft, Gift, KeyRound, Lock, Phone, User } from "lucide-react";
 import { broadcastSyncPulse } from "@/lib/offline/saved-coupons";
+import { BrandLogo } from "@/components/shared/BrandLogo";
 
 const CONFETTI = [
   { x: -75, y: -55, c: "#FFB300" },
@@ -157,6 +158,12 @@ function JoinFormInner() {
       </Link>
 
       <section className="customer-card p-5">
+        <div className="mb-3 flex items-center justify-center gap-2">
+          <BrandLogo alt="Fresh Juice Point" size={40} priority />
+          <span className="font-display text-lg font-extrabold text-berry-ink">
+            Fresh Juice Point
+          </span>
+        </div>
         <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-2xl bg-cream p-1">
           {(["register", "login"] as const).map((m) => (
             <button

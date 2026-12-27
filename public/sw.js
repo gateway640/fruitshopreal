@@ -1,7 +1,12 @@
-// FreshSip Offline Shell Service Worker (v3)
+// Fresh Juice Point Offline Shell Service Worker (v4)
 // Never caches /api/* responses or localhost dev assets.
-const CACHE_NAME = "freshsip-shell-v3";
-const PRECACHE_URLS = ["/manifest-admin.webmanifest", "/manifest-customer.webmanifest"];
+const CACHE_NAME = "freshsip-shell-v4";
+const PRECACHE_URLS = [
+  "/manifest-admin.webmanifest",
+  "/manifest-customer.webmanifest",
+  "/logo.png",
+  "/icons/icon-192.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -42,7 +47,11 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Stale-while-revalidate for static assets in production
-  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {
+  if (
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/icons/") ||
+    url.pathname === "/logo.png"
+  ) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const fetched = fetch(request)

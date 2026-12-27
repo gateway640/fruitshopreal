@@ -18,12 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
-import {
-  MangoIcon,
-  OrangeIcon,
-  PineappleIcon,
-  WatermelonIcon,
-} from "@/components/customer/FruitIllustrations";
+import { BrandLogo } from "@/components/shared/BrandLogo";
 import { formatInr, rupeesToPaise } from "@/lib/domain/money";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
@@ -41,6 +36,7 @@ import type {
 
 function UniqueStickerCard({
   shopName,
+  logoUrl,
   tagline,
   qrValue,
   boardSize,
@@ -50,6 +46,7 @@ function UniqueStickerCard({
   compact = false,
 }: {
   shopName: string;
+  logoUrl?: string | null;
   tagline?: string | null;
   qrValue: string;
   boardSize: number;
@@ -77,11 +74,13 @@ function UniqueStickerCard({
           compact ? "-mx-4 -mt-4 mb-3 px-4 py-3" : "px-6 py-4",
         ].join(" ")}
       >
-        <div className="mb-1 flex items-center justify-center gap-2">
-          <MangoIcon className={compact ? "h-6 w-6" : "h-8 w-8"} />
-          <WatermelonIcon className={compact ? "h-6 w-6" : "h-8 w-8"} />
-          <OrangeIcon className={compact ? "h-6 w-6" : "h-8 w-8"} />
-          {!compact && <PineappleIcon className="h-8 w-8" />}
+        <div className="mb-1.5 flex items-center justify-center">
+          <BrandLogo
+            src={logoUrl}
+            alt={shopName}
+            size={compact ? 42 : 68}
+            className="rounded-2xl bg-cream p-1 shadow-md"
+          />
         </div>
         <h3
           className={
@@ -233,7 +232,7 @@ export default function AdminOffersPage() {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const isLocalOrigin = origin.includes("localhost") || origin.includes("127.0.0.1");
   const shopQrUrl = `${origin}/?src=shop_qr`;
-  const shopName = settings?.shop_name ?? "FreshSip Juice Bar";
+  const shopName = settings?.shop_name ?? "Fresh Juice Point";
   const boardSize = settings?.sticker_board_size ?? 10;
 
   async function handleGenerateBatch(e: React.FormEvent) {
@@ -380,6 +379,7 @@ export default function AdminOffersPage() {
             {shopQrLayout === "counter" ? (
               <UniqueStickerCard
                 shopName={shopName}
+                logoUrl={settings?.logo_url}
                 tagline={settings?.tagline}
                 qrValue={shopQrUrl}
                 boardSize={boardSize}
@@ -390,6 +390,7 @@ export default function AdminOffersPage() {
                   <UniqueStickerCard
                     key={slot}
                     shopName={shopName}
+                    logoUrl={settings?.logo_url}
                     qrValue={shopQrUrl}
                     boardSize={boardSize}
                     compact

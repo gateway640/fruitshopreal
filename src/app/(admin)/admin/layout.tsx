@@ -4,7 +4,7 @@ import { PosProvider } from "@/components/admin/PosProvider";
 import { SwRegister } from "@/components/shared/SwRegister";
 
 export const metadata: Metadata = {
-  title: "FreshSip POS — Admin Tablet",
+  title: "Fresh Juice Point POS — Admin Tablet",
   manifest: "/manifest-admin.webmanifest",
 };
 

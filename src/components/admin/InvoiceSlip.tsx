@@ -1,6 +1,7 @@
 "use client";
 
 import { CheckCircle2, MessageCircle, Printer, Star, X } from "lucide-react";
+import { BrandLogo } from "@/components/shared/BrandLogo";
 import { formatInr } from "@/lib/domain/money";
 import type { BillLineRecord, BillRecord, ShopSettingsRecord } from "@/lib/types/domain";
 
@@ -56,9 +57,12 @@ export function InvoiceSlipModal({
         <div className="p-5 font-mono text-xs text-gray-900 print:p-2">
           {/* Shop Header */}
           <div className="border-b-2 border-dashed border-gray-300 pb-3 text-center">
-            <div className="mx-auto mb-1 flex h-9 w-9 items-center justify-center rounded-full bg-gray-900 text-xs font-black text-white print:border print:border-gray-900 print:bg-white print:text-gray-900">
-              FS
-            </div>
+            <BrandLogo
+              src={settings?.logo_url}
+              alt={bill.shop_name_snapshot}
+              size={48}
+              className="mx-auto mb-1.5"
+            />
             <h2 className="text-base font-black uppercase tracking-wider text-gray-900">
               {bill.shop_name_snapshot}
             </h2>

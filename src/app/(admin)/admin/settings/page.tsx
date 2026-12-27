@@ -92,7 +92,7 @@ export default function AdminSettingsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `freshsip-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `fresh-juice-point-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }

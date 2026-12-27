@@ -2,14 +2,15 @@
 -- Safe to re-run (ON CONFLICT DO NOTHING). Replace shop details in Admin Settings before going live.
 
 insert into public.shop_settings (
-  id, shop_name, tagline, gst_mode, price_tax_mode, invoice_prefix,
+  id, shop_name, tagline, logo_url, gst_mode, price_tax_mode, invoice_prefix,
   shop_qr_token, sticker_board_size, default_reward_validity_days,
   min_bill_for_sticker_paise, checkin_expiry_minutes, low_stock_days_cover,
   opening_cash_default_paise, privacy_notice_md
 ) values (
   1,
-  'FreshSip Juice Bar',
+  'Fresh Juice Point',
   'Pressed fresh every glass',
+  '/logo.png',
   'composition',
   'inclusive',
   'FJ',

@@ -232,7 +232,7 @@ export default function AdminMessagesPage() {
               const bodyToUse = templateId === "custom" ? customText : activeTemplate?.body ?? offerText;
               const text = interpolateTemplate(bodyToUse, {
                 name: c.name.split(" ")[0] ?? c.name,
-                shop_name: settings?.shop_name ?? "FreshSip Juice Bar",
+                shop_name: settings?.shop_name ?? "Fresh Juice Point",
                 offer: offerText,
                 stickers_left: Math.max(0, nextMilestone - c.current_stickers),
               });

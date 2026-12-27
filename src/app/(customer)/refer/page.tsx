@@ -11,7 +11,7 @@ export default function CustomerReferPage() {
   const [copied, setCopied] = useState(false);
 
   const auth = data?.authenticated ?? false;
-  const shopName = data?.shop.shop_name ?? "FreshSip Juice Bar";
+  const shopName = data?.shop.shop_name ?? "Fresh Juice Point";
   const refCode = data?.customer?.referral_code ?? "";
   const referrals = data?.referrals ?? [];
 

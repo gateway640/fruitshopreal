@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePos } from "@/components/admin/PosProvider";
+import { BrandLogo } from "@/components/shared/BrandLogo";
 import { getPosLocalDb } from "@/lib/offline/db";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -69,12 +70,16 @@ export default function AdminLoginPage() {
     <main className="flex min-h-dvh items-center justify-center p-4">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm rounded-[12px] border border-pos-border bg-pos-surface p-6 shadow-sm"
+        className="w-full max-w-sm rounded-[14px] border border-pos-border bg-pos-surface p-6 shadow-sm"
       >
-        <h1 className="text-xl font-bold text-pos-ink">
+        <div className="mb-4 flex flex-col items-center text-center">
+          <BrandLogo alt="Fresh Juice Point" size={64} priority className="mb-2 drop-shadow-sm" />
+          <p className="text-sm font-extrabold tracking-tight text-pos-primary">Fresh Juice Point</p>
+        </div>
+        <h1 className="text-center text-xl font-bold text-pos-ink">
           {mode === "setup" ? "Create Shop Owner Login" : "Shop Owner Sign In"}
         </h1>
-        <p className="mt-1 text-xs text-pos-muted">
+        <p className="mt-1 text-center text-xs text-pos-muted">
           {mode === "setup"
             ? "First-time setup: create your owner login to connect your shop."
             : "Sign in once to connect your shop and load your customers."}

@@ -18,6 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import { usePos } from "./PosProvider";
+import { BrandLogo } from "@/components/shared/BrandLogo";
 
 const NAV_ITEMS = [
   { href: "/admin", label: "Billing", icon: ReceiptIndianRupee },
@@ -44,10 +45,10 @@ export function NavRail() {
       <div className="flex w-full flex-col items-center gap-1 px-1.5">
         <Link
           href="/"
-          title="Customer View"
-          className="mb-1 flex h-11 w-11 items-center justify-center rounded-[12px] bg-pos-primary text-sm font-extrabold text-white shadow-sm"
+          title="Fresh Juice Point — Customer View"
+          className="mb-1 flex flex-col items-center gap-0.5 rounded-[12px] p-0.5 transition hover:scale-[1.03]"
         >
-          FS
+          <BrandLogo alt="Fresh Juice Point" size={46} priority className="drop-shadow-sm" />
         </Link>
 
         <button

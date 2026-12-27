@@ -8,7 +8,21 @@ import { randomTokenHex } from "./crypto-local";
  */
 export async function ensureLocalSeedData(db: JuicePosLocalDb): Promise<void> {
   const existingSettings = await db.shop_settings.get(1);
-  if (existingSettings) return;
+  if (existingSettings) {
+    // Gently upgrade legacy default branding without overwriting custom user names/logos
+    const needsNameUpgrade = existingSettings.shop_name === "FreshSip Juice Bar";
+    const needsLogoUpgrade = !existingSettings.logo_url;
+    if (needsNameUpgrade || needsLogoUpgrade) {
+      await db.shop_settings.update(1, {
+        ...(needsNameUpgrade ? { shop_name: "Fresh Juice Point" } : {}),
+        ...(existingSettings.upi_payee_name === "FreshSip Juice Bar"
+          ? { upi_payee_name: "Fresh Juice Point" }
+          : {}),
+        ...(needsLogoUpgrade ? { logo_url: "/logo.png" } : {}),
+      });
+    }
+    return;
+  }
 
   const now = new Date().toISOString();
 
@@ -33,9 +47,9 @@ export async function ensureLocalSeedData(db: JuicePosLocalDb): Promise<void> {
 
       await db.shop_settings.put({
         id: 1,
-        shop_name: "FreshSip Juice Bar",
+        shop_name: "Fresh Juice Point",
         tagline: "Pressed fresh every glass",
-        logo_url: null,
+        logo_url: "/logo.png",
         address_line: null,
         city: null,
         state_name: null,
@@ -48,7 +62,7 @@ export async function ensureLocalSeedData(db: JuicePosLocalDb): Promise<void> {
         price_tax_mode: "inclusive",
         invoice_prefix: "FJ",
         upi_id: null,
-        upi_payee_name: "FreshSip Juice Bar",
+        upi_payee_name: "Fresh Juice Point",
         google_review_url: null,
         instagram_url: null,
         shop_qr_token: `shop_${randomTokenHex(16)}`,

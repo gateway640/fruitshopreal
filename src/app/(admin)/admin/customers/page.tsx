@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
+import { BrandLogo } from "@/components/shared/BrandLogo";
 import { formatInr } from "@/lib/domain/money";
 import { getPosLocalDb } from "@/lib/offline/db";
 import {
@@ -614,9 +615,16 @@ export default function AdminCustomersPage() {
                     </div>
                   )}
                   <div>
-                    <p className="text-sm font-extrabold text-pos-ink">
-                      {settings?.shop_name ?? "FreshSip"} Loyalty Card
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <BrandLogo
+                        src={settings?.logo_url}
+                        alt={settings?.shop_name ?? "Fresh Juice Point"}
+                        size={26}
+                      />
+                      <p className="text-sm font-extrabold text-pos-ink">
+                        {settings?.shop_name ?? "Fresh Juice Point"} Loyalty Card
+                      </p>
+                    </div>
                     <p className="text-xs font-bold text-pos-primary">{selected.name}</p>
                     <p className="mt-1 text-[11px] text-pos-muted">
                       {activeCard ? "Scan this QR at billing to add stamps" : "No QR card issued yet"}

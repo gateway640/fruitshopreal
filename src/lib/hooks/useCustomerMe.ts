@@ -50,6 +50,7 @@ export interface CustomerMeResponse {
   shop: {
     shop_name: string;
     tagline: string | null;
+    logo_url?: string | null;
     sticker_board_size: number;
     default_reward_validity_days?: number;
   };
@@ -79,8 +80,9 @@ export interface CustomerMeResponse {
 const DEFAULT_FALLBACK: CustomerMeResponse = {
   authenticated: false,
   shop: {
-    shop_name: "FreshSip Juice Bar",
+    shop_name: "Fresh Juice Point",
     tagline: "Pressed fresh every glass",
+    logo_url: "/logo.png",
     sticker_board_size: 10,
   },
   savedCoupons: [],
