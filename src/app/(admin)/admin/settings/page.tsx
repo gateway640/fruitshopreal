@@ -80,7 +80,7 @@ export default function AdminSettingsPage() {
   async function handleSignOut() {
     if (!window.confirm("Sign out owner cloud sync session?")) return;
     try {
-      await createSupabaseBrowserClient().auth.signOut();
+      await createSupabaseBrowserClient().auth.signOut({ scope: "local" });
     } catch {}
     void triggerSync();
     setNotice("Signed out. Billing still works offline.");

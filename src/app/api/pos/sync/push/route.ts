@@ -14,7 +14,10 @@ import { syncPushBatchSchema } from "@/lib/validation";
 export async function POST(req: Request) {
   const auth = await requireAdminUser();
   if (!auth.user) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
+    return NextResponse.json(
+      { error: auth.error, code: auth.code, email: auth.email },
+      { status: auth.status }
+    );
   }
 
   const parsed = syncPushBatchSchema.safeParse(await req.json().catch(() => null));

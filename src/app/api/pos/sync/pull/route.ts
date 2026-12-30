@@ -6,7 +6,10 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 export async function GET(req: Request) {
   const auth = await requireAdminUser();
   if (!auth.user) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
+    return NextResponse.json(
+      { error: auth.error, code: auth.code, email: auth.email },
+      { status: auth.status }
+    );
   }
 
   const sinceRaw = new URL(req.url).searchParams.get("since");

@@ -18,13 +18,15 @@ export async function createSupabaseServerClient() {
       getAll() {
         return cookieStore.getAll();
       },
-      setAll(cookiesToSet) {
+      setAll(cookiesToSet, headers) {
         try {
           cookiesToSet.forEach(({ name, value, options }) =>
             cookieStore.set(name, value, options)
           );
+          void headers;
         } catch {
-          // Called from a Server Component where mutating cookies is not allowed.
+          // Called from a Server Component where mutating cookies is not allowed;
+          // src/proxy.ts handles refreshing session cookies and cache headers.
         }
       },
     },

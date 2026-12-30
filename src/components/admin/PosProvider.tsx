@@ -18,6 +18,7 @@ import { subscribeSyncPulse } from "@/lib/offline/saved-coupons";
 import {
   getSyncStatusSummary,
   runPosSyncOnce,
+  type SyncAuthState,
   type SyncStatusSummary,
 } from "@/lib/offline/sync-engine";
 import { verifyAdminPinOffline } from "@/lib/offline/crypto-local";
@@ -26,6 +27,8 @@ interface PosContextValue {
   ready: boolean;
   isOnline: boolean;
   authRequired: boolean;
+  authState: SyncAuthState;
+  signedInEmail: string | null;
   syncStatus: SyncStatusSummary;
   triggerSync: () => Promise<void>;
   refreshSyncStatus: () => Promise<void>;
@@ -64,6 +67,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
   );
   const [ready, setReady] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
+  const [authState, setAuthState] = useState<SyncAuthState>("ok");
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [dataRevision, setDataRevision] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSummary>({
@@ -95,7 +100,9 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
     const res = await runPosSyncOnce();
     if (!mountedRef.current) return;
     setAuthRequired(res.authRequired);
-    if (!res.authRequired) {
+    setAuthState(res.authState);
+    setSignedInEmail(res.signedInEmail);
+    if (res.authState === "ok") {
       setBannerDismissed(false);
     }
     await refreshSyncStatus();
@@ -194,6 +201,8 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
         ready,
         isOnline,
         authRequired,
+        authState,
+        signedInEmail,
         syncStatus,
         triggerSync,
         refreshSyncStatus,
@@ -207,32 +216,41 @@ export function PosProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       <div className="flex min-h-dvh flex-col">
-        {authRequired && !bannerDismissed && isOnline && pathname !== "/admin/login" && (
-          <div
-            role="alert"
-            className="no-print flex items-center justify-between gap-3 border-b border-pos-warning/40 bg-pos-warning-bg px-4 py-2 text-xs font-semibold text-pos-warning"
-          >
-            <span className="flex items-center gap-2">
-              <CloudOff className="h-4 w-4 shrink-0" />
-              Cloud session expired — sign in to sync customers, stickers &amp; coupons.
-            </span>
-            <div className="flex items-center gap-2">
-              <Link
-                href="/admin/login"
-                className="shrink-0 rounded-[8px] bg-pos-ink px-3 py-1.5 text-[11px] font-bold text-white"
-              >
-                Sign in →
-              </Link>
-              <button
-                type="button"
-                onClick={() => setBannerDismissed(true)}
-                className="rounded-[8px] px-2 py-1 text-[11px] font-bold text-pos-muted hover:text-pos-ink"
-              >
-                Later
-              </button>
+        {(authRequired || authState === "misconfigured") &&
+          !bannerDismissed &&
+          isOnline &&
+          pathname !== "/admin/login" && (
+            <div
+              role="alert"
+              className="no-print flex items-center justify-between gap-3 border-b border-pos-warning/40 bg-pos-warning-bg px-4 py-2 text-xs font-semibold text-pos-warning"
+            >
+              <span className="flex items-center gap-2">
+                <CloudOff className="h-4 w-4 shrink-0" />
+                {authState === "forbidden"
+                  ? `Signed in${signedInEmail ? ` as ${signedInEmail}` : ""}, but this account is missing admin permission.`
+                  : authState === "misconfigured"
+                    ? "Supabase environment variables are missing on this server."
+                    : "Cloud session expired — sign in to sync customers, stickers & coupons."}
+              </span>
+              <div className="flex items-center gap-2">
+                {authState !== "misconfigured" && (
+                  <Link
+                    href="/admin/login"
+                    className="shrink-0 rounded-[8px] bg-pos-ink px-3 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    {authState === "forbidden" ? "Fix admin access →" : "Sign in →"}
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setBannerDismissed(true)}
+                  className="rounded-[8px] px-2 py-1 text-[11px] font-bold text-pos-muted hover:text-pos-ink"
+                >
+                  Later
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       </div>
 

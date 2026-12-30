@@ -154,11 +154,45 @@ function isIncomingStale(
   return false;
 }
 
+export type SyncAuthState = "ok" | "unauthenticated" | "forbidden" | "misconfigured";
+
 export interface SyncRunResult {
   pushed: number;
   pulled: number;
   authRequired: boolean;
+  authState: SyncAuthState;
+  signedInEmail: string | null;
   error: string | null;
+}
+
+async function parseAuthFailure(
+  res: Response
+): Promise<{ authState: SyncAuthState; signedInEmail: string | null; error: string | null }> {
+  let body: { error?: string; email?: string | null; code?: string | null } = {};
+  try {
+    body = (await res.json()) as { error?: string; email?: string | null; code?: string | null };
+  } catch {
+    body = {};
+  }
+  if (res.status === 403 || body.code === "FORBIDDEN_NOT_ADMIN") {
+    return {
+      authState: "forbidden",
+      signedInEmail: body.email ?? null,
+      error: body.error ?? "Signed in account does not have admin role.",
+    };
+  }
+  if (res.status === 503 || body.code === "CONFIG_MISSING") {
+    return {
+      authState: "misconfigured",
+      signedInEmail: null,
+      error: body.error ?? "Supabase env not configured",
+    };
+  }
+  return {
+    authState: "unauthenticated",
+    signedInEmail: null,
+    error: null,
+  };
 }
 
 let activeSyncPromise: Promise<SyncRunResult> | null = null;
@@ -178,7 +212,7 @@ export function runPosSyncOnce(): Promise<SyncRunResult> {
 
 async function executePosSync(): Promise<SyncRunResult> {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
-    return { pushed: 0, pulled: 0, authRequired: false, error: null };
+    return { pushed: 0, pulled: 0, authRequired: false, authState: "ok", signedInEmail: null, error: null };
   }
 
   const db = getPosLocalDb();
@@ -211,11 +245,16 @@ async function executePosSync(): Promise<SyncRunResult> {
         }),
       });
 
-      if (res.status === 401 || res.status === 403) {
-        return { pushed: 0, pulled: 0, authRequired: true, error: null };
-      }
-      if (res.status === 503) {
-        return { pushed: 0, pulled: 0, authRequired: false, error: "Supabase env not configured" };
+      if (res.status === 401 || res.status === 403 || res.status === 503) {
+        const failure = await parseAuthFailure(res);
+        return {
+          pushed: 0,
+          pulled: 0,
+          authRequired: failure.authState === "unauthenticated" || failure.authState === "forbidden",
+          authState: failure.authState,
+          signedInEmail: failure.signedInEmail,
+          error: failure.error,
+        };
       }
 
       if (!res.ok) {
@@ -289,11 +328,16 @@ async function executePosSync(): Promise<SyncRunResult> {
       : "/api/pos/sync/pull";
     const pullRes = await fetch(pullUrl, { method: "GET", cache: "no-store" });
 
-    if (pullRes.status === 401 || pullRes.status === 403) {
-      return { pushed, pulled: 0, authRequired: true, error: null };
-    }
-    if (pullRes.status === 503) {
-      return { pushed, pulled: 0, authRequired: false, error: "Supabase env not configured" };
+    if (pullRes.status === 401 || pullRes.status === 403 || pullRes.status === 503) {
+      const failure = await parseAuthFailure(pullRes);
+      return {
+        pushed,
+        pulled: 0,
+        authRequired: failure.authState === "unauthenticated" || failure.authState === "forbidden",
+        authState: failure.authState,
+        signedInEmail: failure.signedInEmail,
+        error: failure.error,
+      };
     }
 
     if (pullRes.ok) {
@@ -443,12 +487,14 @@ async function executePosSync(): Promise<SyncRunResult> {
       broadcastSyncPulse("pos_sync_changed");
     }
 
-    return { pushed, pulled, authRequired: false, error: null };
+    return { pushed, pulled, authRequired: false, authState: "ok", signedInEmail: null, error: null };
   } catch (err) {
     return {
       pushed,
       pulled,
       authRequired: false,
+      authState: "ok",
+      signedInEmail: null,
       error: err instanceof Error ? err.message : "Network error",
     };
   }

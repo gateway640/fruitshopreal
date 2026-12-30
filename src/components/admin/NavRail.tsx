@@ -34,7 +34,7 @@ const NAV_ITEMS = [
 
 export function NavRail() {
   const pathname = usePathname();
-  const { isOnline, authRequired, syncStatus, triggerSync, lockPos, hasPinConfigured } = usePos();
+  const { isOnline, authRequired, authState, syncStatus, triggerSync, lockPos, hasPinConfigured } = usePos();
   const waitingCount = syncStatus.pendingCount + syncStatus.failedCount;
 
   return (
@@ -57,11 +57,13 @@ export function NavRail() {
           title={
             !isOnline
               ? "Offline — billing saved locally"
-              : authRequired
-                ? "Sign in needed to sync"
-                : waitingCount > 0
-                  ? `${waitingCount} waiting to sync — tap to retry`
-                  : "Online & synced — tap to sync now"
+              : authState === "forbidden"
+                ? "Signed in, but missing admin role in Supabase"
+                : authRequired
+                  ? "Sign in needed to sync"
+                  : waitingCount > 0
+                    ? `${waitingCount} waiting to sync — tap to retry`
+                    : "Online & synced — tap to sync now"
           }
           className={[
             "mb-1.5 flex w-full items-center justify-center gap-1 rounded-full px-1.5 py-1 text-[10px] font-bold transition",
@@ -82,11 +84,13 @@ export function NavRail() {
           <span className="truncate">
             {!isOnline
               ? "Offline"
-              : authRequired
-                ? "Sign in"
-                : waitingCount > 0
-                  ? `${waitingCount} sync`
-                  : "Online"}
+              : authState === "forbidden"
+                ? "No role"
+                : authRequired
+                  ? "Sign in"
+                  : waitingCount > 0
+                    ? `${waitingCount} sync`
+                    : "Online"}
           </span>
         </button>
 
