@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { QRCodeSVG } from "qrcode.react";
+import { ColorfulQr } from "@/components/shared/ColorfulQr";
 import {
   Banknote,
   Gift,
@@ -1798,8 +1798,8 @@ function AdminBillingPageInner() {
             <p className="mt-1 text-2xl font-black text-pos-primary tabular-nums">
               {formatInr(taxSummary.totalPaise, { showZeroDecimals: true })}
             </p>
-            <div className="mx-auto my-3 w-fit rounded-[12px] border border-pos-border bg-white p-3">
-              <QRCodeSVG value={upiPayUri} size={180} />
+            <div className="mx-auto my-3 w-fit">
+              <ColorfulQr value={upiPayUri} theme="upi" size={160} />
             </div>
             <p className="text-[11px] font-semibold text-pos-muted">
               Check your own UPI app before confirming receipt.

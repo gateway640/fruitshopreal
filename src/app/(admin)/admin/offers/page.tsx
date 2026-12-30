@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { QRCodeSVG } from "qrcode.react";
 import {
   Ban,
   Check,
   Copy,
+  Download,
   Edit3,
   Gift,
   MessageCircle,
@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
 import { BrandLogo } from "@/components/shared/BrandLogo";
+import { ColorfulQr } from "@/components/shared/ColorfulQr";
 import { formatInr, rupeesToPaise } from "@/lib/domain/money";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
 import { getPosLocalDb } from "@/lib/offline/db";
@@ -28,6 +29,7 @@ import {
   generateCouponBatchLocal,
 } from "@/lib/offline/repository";
 import { broadcastSyncPulse } from "@/lib/offline/saved-coupons";
+import { downloadQrSheet4Png, downloadQrStickerPng } from "@/lib/qr/download-qr-png";
 import type {
   CouponRecord,
   OfferRuleRecord,
@@ -35,6 +37,7 @@ import type {
 } from "@/lib/types/domain";
 
 function UniqueStickerCard({
+  svgId,
   shopName,
   logoUrl,
   tagline,
@@ -45,6 +48,7 @@ function UniqueStickerCard({
   expiryText,
   compact = false,
 }: {
+  svgId: string;
   shopName: string;
   logoUrl?: string | null;
   tagline?: string | null;
@@ -61,8 +65,8 @@ function UniqueStickerCard({
     <div
       className={[
         "relative flex flex-col items-center overflow-hidden rounded-[22px] border-2 bg-white text-center shadow-md print:shadow-none break-inside-avoid",
-        isOneTime ? "border-amber-500" : "border-pos-primary",
-        compact ? "p-4" : "w-full max-w-md",
+        isOneTime ? "border-rose-400" : "border-emerald-500",
+        compact ? "p-3" : "w-full max-w-[312px]",
       ].join(" ")}
     >
       <div
@@ -71,70 +75,62 @@ function UniqueStickerCard({
           isOneTime
             ? "bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500"
             : "bg-gradient-to-r from-emerald-600 via-teal-500 to-lime-500",
-          compact ? "-mx-4 -mt-4 mb-3 px-4 py-3" : "px-6 py-4",
+          compact ? "-mx-3 -mt-3 mb-2.5 px-3 py-2.5" : "px-5 py-3.5",
         ].join(" ")}
       >
-        <div className="mb-1.5 flex items-center justify-center">
+        <div className="mb-1 flex items-center justify-center">
           <BrandLogo
             src={logoUrl}
             alt={shopName}
-            size={compact ? 42 : 68}
-            className="rounded-2xl bg-cream p-1 shadow-md"
+            size={compact ? 34 : 48}
+            className="rounded-xl bg-cream p-0.5 shadow-md"
           />
         </div>
         <h3
           className={
             compact
-              ? "text-sm font-black uppercase tracking-wide"
-              : "text-xl font-black uppercase tracking-wide"
+              ? "text-xs font-black uppercase tracking-wide"
+              : "text-base font-black uppercase tracking-wide"
           }
         >
           {shopName}
         </h3>
-        {!compact && tagline && <p className="text-xs font-semibold opacity-95">{tagline}</p>}
+        {!compact && tagline && <p className="text-[11px] font-semibold opacity-95">{tagline}</p>}
       </div>
 
-      <div className={compact ? "px-1" : "px-6 pt-5"}>
+      <div className={compact ? "px-1" : "px-4 pt-3"}>
         {isOneTime ? (
           <div className="space-y-1">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-100 px-3 py-1 text-xs font-black text-amber-900">
-              <Gift className="h-3.5 w-3.5 text-amber-600" />
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[11px] font-black text-amber-900">
+              <Gift className="h-3 w-3 text-amber-600" />
               {rewardText}
             </span>
             {reasonText && (
-              <p
-                className={
-                  compact
-                    ? "text-xs font-extrabold text-gray-800"
-                    : "text-sm font-extrabold text-gray-800"
-                }
-              >
-                {reasonText}
-              </p>
+              <p className="text-xs font-extrabold text-gray-800">{reasonText}</p>
             )}
           </div>
         ) : (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-100 px-3.5 py-1 text-xs font-black text-emerald-800">
-            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-100 px-3 py-0.5 text-[11px] font-black text-emerald-800">
+            <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
             {boardSize} STAMPS = 1 FREE JUICE!
           </span>
         )}
       </div>
 
-      <div
-        className={[
-          "rounded-[18px] border-2 border-dashed bg-white shadow-sm",
-          isOneTime ? "border-amber-400" : "border-emerald-400",
-          compact ? "my-3 p-2.5" : "my-5 p-4",
-        ].join(" ")}
-      >
-        <QRCodeSVG value={qrValue} size={compact ? 124 : 200} level="M" />
+      <div className={compact ? "my-2" : "my-3"}>
+        <ColorfulQr
+          svgId={svgId}
+          value={qrValue}
+          theme={isOneTime ? "gift" : "shop"}
+          size={compact ? 102 : 136}
+          logoSrc={logoUrl}
+        />
       </div>
 
-      <div className={compact ? "w-full space-y-1" : "w-full space-y-3 px-6 pb-5"}>
+      <div className={compact ? "w-full space-y-0.5" : "w-full space-y-2 px-4 pb-4"}>
         {isOneTime ? (
           <>
-            <p className="inline-block rounded-full bg-gray-900 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white">
+            <p className="inline-block rounded-full bg-gray-900 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
               ONE-TIME GIFT QR · SHOW AT COUNTER
             </p>
             {expiryText && (
@@ -145,33 +141,35 @@ function UniqueStickerCard({
           <>
             <p
               className={
-                compact ? "text-xs font-black text-gray-900" : "text-sm font-black text-gray-900"
+                compact
+                  ? "text-[11px] font-black text-emerald-800"
+                  : "text-xs font-black text-emerald-800"
               }
             >
               SCAN WITH PHONE CAMERA
             </p>
-            <p className="text-[11px] font-medium text-gray-500">
-              See Menu · Collect Stamps · Get Free Juice
+            <p className="text-[10px] font-semibold text-gray-500">
+              Menu · Stamps · Free Juice Rewards
             </p>
             {!compact && (
-              <div className="mt-3 grid grid-cols-3 gap-2 rounded-[14px] bg-emerald-50 p-3 text-center">
-                <div className="flex flex-col items-center gap-1">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-600 text-white">
-                    <QrCode className="h-4 w-4" />
+              <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-[12px] bg-emerald-50 p-2 text-center">
+                <div className="flex flex-col items-center gap-0.5">
+                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white">
+                    <QrCode className="h-3 w-3" />
                   </div>
-                  <span className="text-[11px] font-bold text-gray-900">1. Scan QR</span>
+                  <span className="text-[10px] font-bold text-gray-900">1. Scan</span>
                 </div>
-                <div className="flex flex-col items-center gap-1">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-500 text-white">
-                    <Smartphone className="h-4 w-4" />
+                <div className="flex flex-col items-center gap-0.5">
+                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-white">
+                    <Smartphone className="h-3 w-3" />
                   </div>
-                  <span className="text-[11px] font-bold text-gray-900">2. Enter Phone</span>
+                  <span className="text-[10px] font-bold text-gray-900">2. Join</span>
                 </div>
-                <div className="flex flex-col items-center gap-1">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-500 text-white">
-                    <Star className="h-4 w-4 fill-white" />
+                <div className="flex flex-col items-center gap-0.5">
+                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-500 text-white">
+                    <Star className="h-3 w-3 fill-white" />
                   </div>
-                  <span className="text-[11px] font-bold text-gray-900">3. Free Juice!</span>
+                  <span className="text-[10px] font-bold text-gray-900">3. Free!</span>
                 </div>
               </div>
             )}
@@ -351,33 +349,64 @@ export default function AdminOffersPage() {
       {/* TAB 1: SHOP QR */}
       {tab === "shop_qr" && (
         <section className="space-y-4">
-          <div className="no-print flex gap-2">
+          <div className="no-print flex flex-wrap items-center justify-between gap-2">
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShopQrLayout("counter")}
+                className={`h-9 rounded-[8px] border px-3.5 text-xs font-bold ${
+                  shopQrLayout === "counter"
+                    ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
+                    : "border-pos-border bg-pos-surface"
+                }`}
+              >
+                Counter Standee (Compact)
+              </button>
+              <button
+                type="button"
+                onClick={() => setShopQrLayout("sheet4")}
+                className={`h-9 rounded-[8px] border px-3.5 text-xs font-bold ${
+                  shopQrLayout === "sheet4"
+                    ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
+                    : "border-pos-border bg-pos-surface"
+                }`}
+              >
+                Table Stickers (4 per Page)
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => setShopQrLayout("counter")}
-              className={`h-9 rounded-[8px] border px-3.5 text-xs font-bold ${
-                shopQrLayout === "counter"
-                  ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
-                  : "border-pos-border bg-pos-surface"
-              }`}
+              onClick={async () => {
+                const payload = {
+                  svgId: shopQrLayout === "counter" ? "shop-qr-standee" : "shop-qr-table-1",
+                  filename:
+                    shopQrLayout === "counter"
+                      ? "fresh-juice-point-shop-qr.png"
+                      : "fresh-juice-point-table-stickers-4up.png",
+                  theme: "shop" as const,
+                  shopName,
+                  tagline: settings?.tagline ?? "Pressed fresh every glass",
+                  logoUrl: settings?.logo_url,
+                  badgeText: `${boardSize} STAMPS = 1 FREE JUICE!`,
+                  footerTitle: "SCAN WITH PHONE CAMERA",
+                  footerSubtitle: "See Menu · Collect Stamps · Get Free Juice",
+                };
+                const ok =
+                  shopQrLayout === "counter"
+                    ? await downloadQrStickerPng(payload)
+                    : await downloadQrSheet4Png(payload);
+                setNotice(ok ? "Downloaded colorful QR PNG!" : "Could not export PNG. Try again.");
+              }}
+              className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-pos-primary px-4 text-xs font-extrabold text-white shadow-sm"
             >
-              Counter Standee (1 Big)
-            </button>
-            <button
-              type="button"
-              onClick={() => setShopQrLayout("sheet4")}
-              className={`h-9 rounded-[8px] border px-3.5 text-xs font-bold ${
-                shopQrLayout === "sheet4"
-                  ? "border-pos-primary bg-pos-primary/10 text-pos-primary"
-                  : "border-pos-border bg-pos-surface"
-              }`}
-            >
-              Table Stickers (4 per Page)
+              <Download className="h-4 w-4" />
+              {shopQrLayout === "counter" ? "Download Colorful PNG" : "Download 4-up PNG Sheet"}
             </button>
           </div>
           <div className="print-only-root flex justify-center">
             {shopQrLayout === "counter" ? (
               <UniqueStickerCard
+                svgId="shop-qr-standee"
                 shopName={shopName}
                 logoUrl={settings?.logo_url}
                 tagline={settings?.tagline}
@@ -385,10 +414,11 @@ export default function AdminOffersPage() {
                 boardSize={boardSize}
               />
             ) : (
-              <div className="grid w-full max-w-3xl grid-cols-2 gap-4">
+              <div className="grid w-full max-w-2xl grid-cols-2 gap-4">
                 {[1, 2, 3, 4].map((slot) => (
                   <UniqueStickerCard
                     key={slot}
+                    svgId={`shop-qr-table-${slot}`}
                     shopName={shopName}
                     logoUrl={settings?.logo_url}
                     qrValue={shopQrUrl}
@@ -565,16 +595,33 @@ export default function AdminOffersPage() {
                   return (
                     <div
                       key={cpn.id}
-                      className="break-inside-avoid flex flex-col items-center rounded-[14px] border-2 border-dashed border-amber-300 bg-white p-3 text-center shadow-sm"
+                      className="break-inside-avoid flex flex-col items-center overflow-hidden rounded-[16px] border-2 border-rose-300 bg-white pb-3 text-center shadow-sm"
                     >
-                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-900">
+                      <div className="flex w-full items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-2.5 py-2 text-white">
+                        <BrandLogo
+                          src={settings?.logo_url}
+                          alt={shopName}
+                          size={22}
+                          className="rounded-md bg-cream p-0.5"
+                        />
+                        <span className="truncate text-[10px] font-black uppercase tracking-wide">
+                          {shopName}
+                        </span>
+                      </div>
+                      <span className="mt-2 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-900">
                         {rewardText}
                       </span>
-                      <p className="mt-1 w-full truncate text-xs font-extrabold text-pos-ink">
+                      <p className="mt-1 w-full truncate px-2 text-xs font-extrabold text-pos-ink">
                         {cpn.label}
                       </p>
-                      <div className="my-2 rounded-lg border border-pos-border bg-white p-1.5">
-                        <QRCodeSVG value={url} size={92} />
+                      <div className="my-2">
+                        <ColorfulQr
+                          svgId={`coupon-qr-${cpn.id}`}
+                          value={url}
+                          theme="gift"
+                          size={96}
+                          logoSrc={settings?.logo_url}
+                        />
                       </div>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
@@ -590,7 +637,30 @@ export default function AdminOffersPage() {
                       </p>
 
                       {eff === "unused" && (
-                        <div className="no-print mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                        <div className="no-print mt-2 flex flex-wrap items-center justify-center gap-1 px-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await downloadQrStickerPng({
+                                svgId: `coupon-qr-${cpn.id}`,
+                                filename: `gift-${cpn.label}-${cpn.token.slice(0, 6)}.png`,
+                                theme: "gift",
+                                shopName,
+                                tagline: settings?.tagline ?? "Pressed fresh every glass",
+                                logoUrl: settings?.logo_url,
+                                badgeText: rewardText,
+                                subtitle: cpn.label,
+                                footerTitle: "ONE-TIME GIFT QR · SHOW AT COUNTER",
+                                footerSubtitle: `Valid till ${new Date(cpn.expires_at).toLocaleDateString("en-IN")}`,
+                                codeText: cpn.token,
+                              });
+                              if (ok) setNotice(`Downloaded colorful PNG for "${cpn.label}"!`);
+                            }}
+                            title="Download colorful gift sticker PNG"
+                            className="inline-flex h-7 items-center gap-1 rounded bg-rose-600 px-2 text-[10px] font-bold text-white"
+                          >
+                            <Download className="h-3 w-3" /> Save
+                          </button>
                           <a
                             href={waHref}
                             target="_blank"
@@ -625,6 +695,7 @@ export default function AdminOffersPage() {
                               void triggerSync();
                               bumpRevision();
                             }}
+                            title="Disable coupon"
                             className="inline-flex h-7 items-center gap-1 rounded bg-pos-danger-bg px-2 text-[10px] font-bold text-pos-danger"
                           >
                             <Ban className="h-3 w-3" />

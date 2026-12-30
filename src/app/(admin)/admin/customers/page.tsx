@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { QRCodeSVG } from "qrcode.react";
 import {
   CreditCard,
+  Download,
   Edit3,
   Gift,
   Heart,
@@ -24,8 +24,10 @@ import {
 } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
 import { BrandLogo } from "@/components/shared/BrandLogo";
+import { ColorfulQr } from "@/components/shared/ColorfulQr";
 import { formatInr } from "@/lib/domain/money";
 import { getPosLocalDb } from "@/lib/offline/db";
+import { downloadLoyaltyCardPng } from "@/lib/qr/download-qr-png";
 import {
   createCustomerLocal,
   enqueueEntitySync,
@@ -606,9 +608,13 @@ export default function AdminCustomersPage() {
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-[12px] border-2 border-dashed border-pos-primary/40 bg-emerald-50/30 p-4 print:border-solid print:bg-white">
                 <div className="flex items-center gap-4">
                   {activeCard ? (
-                    <div className="rounded-[10px] border border-pos-border bg-white p-2.5 shadow-sm">
-                      <QRCodeSVG value={activeCard.qr_token} size={96} />
-                    </div>
+                    <ColorfulQr
+                      svgId={`loyalty-card-qr-${activeCard.id}`}
+                      value={activeCard.qr_token}
+                      theme="card"
+                      size={92}
+                      logoSrc={settings?.logo_url}
+                    />
                   ) : (
                     <div className="flex h-24 w-24 items-center justify-center rounded-[10px] border border-pos-border bg-white text-pos-muted">
                       <CreditCard className="h-8 w-8" />
@@ -631,15 +637,32 @@ export default function AdminCustomersPage() {
                     </p>
                   </div>
                 </div>
-                <div className="no-print flex gap-2">
+                <div className="no-print flex flex-wrap gap-2">
                   {activeCard && (
-                    <button
-                      type="button"
-                      onClick={() => window.print()}
-                      className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-pos-ink px-3.5 text-xs font-bold text-white"
-                    >
-                      <Printer className="h-4 w-4" /> Print Card
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void downloadLoyaltyCardPng({
+                            svgId: `loyalty-card-qr-${activeCard.id}`,
+                            filename: `loyalty-card-${selected.name}.png`,
+                            shopName: settings?.shop_name ?? "Fresh Juice Point",
+                            customerName: selected.name,
+                            logoUrl: settings?.logo_url,
+                          })
+                        }
+                        className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-pos-primary px-3.5 text-xs font-bold text-white"
+                      >
+                        <Download className="h-4 w-4" /> Save Card
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-pos-ink px-3.5 text-xs font-bold text-white"
+                      >
+                        <Printer className="h-4 w-4" /> Print Card
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"

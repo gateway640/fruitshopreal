@@ -3,14 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { QRCodeSVG } from "qrcode.react";
-import { CheckCircle2, Gift, RefreshCw, TicketCheck } from "lucide-react";
+import { CheckCircle2, Download, Gift, RefreshCw, TicketCheck } from "lucide-react";
+import { ColorfulQr } from "@/components/shared/ColorfulQr";
 import { formatInr } from "@/lib/domain/money";
 import {
   broadcastSyncPulse,
   extractQrToken,
   upsertLocalSavedCoupon,
 } from "@/lib/offline/saved-coupons";
+import { downloadQrStickerPng } from "@/lib/qr/download-qr-png";
 import type { SavedCouponDto } from "@/lib/types/domain";
 
 export default function CouponViewPage() {
@@ -165,16 +166,38 @@ export default function CouponViewPage() {
 
           {coupon.status === "unused" && (
             <>
-              <div className="mx-auto my-4 w-fit rounded-3xl border-2 border-dashed border-mango bg-white p-3.5 shadow-sm">
-                <QRCodeSVG
+              <div className="mx-auto my-4 flex flex-col items-center gap-2.5">
+                <ColorfulQr
+                  svgId="claimed-coupon-qr"
                   value={
                     typeof window !== "undefined"
                       ? `${window.location.origin}/c/${coupon.token}`
                       : coupon.token
                   }
-                  size={156}
-                  fgColor="#2B1B3D"
+                  theme="gift"
+                  size={128}
                 />
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadQrStickerPng({
+                      svgId: "claimed-coupon-qr",
+                      filename: `gift-${coupon.label}-${coupon.token.slice(0, 8)}.png`,
+                      theme: "gift",
+                      shopName: "Fresh Juice Point",
+                      tagline: "Pressed fresh every glass",
+                      badgeText: offerBadge,
+                      subtitle: coupon.label,
+                      footerTitle: "ONE-TIME GIFT QR · SHOW AT COUNTER",
+                      footerSubtitle: `Valid till ${new Date(coupon.expires_at).toLocaleDateString("en-IN")}`,
+                      codeText: coupon.token,
+                    })
+                  }
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-cream-soft px-4 text-xs font-extrabold text-berry-ink ring-1 ring-mango/60"
+                >
+                  <Download className="h-3.5 w-3.5 text-watermelon" />
+                  Save colorful QR
+                </button>
               </div>
 
               {saveMessage && (

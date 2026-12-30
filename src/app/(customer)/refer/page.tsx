@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { QRCodeSVG } from "qrcode.react";
-import { Check, Copy, MessageCircle, RefreshCw, Share2 } from "lucide-react";
+import { Check, Copy, Download, MessageCircle, RefreshCw, Share2 } from "lucide-react";
+import { ColorfulQr } from "@/components/shared/ColorfulQr";
 import { useCustomerMe } from "@/lib/hooks/useCustomerMe";
+import { downloadQrStickerPng } from "@/lib/qr/download-qr-png";
 
 export default function CustomerReferPage() {
   const { data, loading, refreshing, refresh } = useCustomerMe();
@@ -70,33 +71,58 @@ export default function CustomerReferPage() {
       ) : refCode ? (
         <>
           <section className="customer-card flex flex-col items-center p-5 text-center">
-            <div className="rounded-3xl border-2 border-dashed border-mango bg-white p-4">
-              <QRCodeSVG value={scanUrl} size={180} fgColor="#2B1B3D" />
-            </div>
+            <ColorfulQr
+              svgId="customer-refer-qr"
+              value={scanUrl}
+              theme="referral"
+              size={136}
+              logoSrc={data?.shop.logo_url}
+            />
             <p className="mt-3 text-xs font-bold text-berry-ink/70">
-              Let your friend scan from your phone, or send your link:
+              Let your friend scan from your phone, or save/send your link:
             </p>
             <p className="mt-1 rounded-full bg-cream-soft px-3 py-1 text-sm font-extrabold tracking-widest text-grape">
               {refCode}
             </p>
 
-            <div className="mt-4 grid w-full grid-cols-2 gap-2.5">
+            <div className="mt-4 grid w-full grid-cols-3 gap-2">
               <a
                 href={waShareHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="btn-chunky btn-chunky-lime flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl text-xs font-extrabold"
+                className="btn-chunky btn-chunky-lime flex min-h-[48px] items-center justify-center gap-1 rounded-2xl text-xs font-extrabold"
               >
-                <MessageCircle className="h-4 w-4" />
-                WhatsApp
+                <MessageCircle className="h-4 w-4 shrink-0" />
+                WA
               </a>
               <button
                 type="button"
                 onClick={handleCopy}
-                className="btn-chunky btn-chunky-mango flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl text-xs font-extrabold"
+                className="btn-chunky btn-chunky-mango flex min-h-[48px] items-center justify-center gap-1 rounded-2xl text-xs font-extrabold"
               >
-                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                {copied ? "Copied!" : "Copy link"}
+                {copied ? <Check className="h-4 w-4 shrink-0" /> : <Copy className="h-4 w-4 shrink-0" />}
+                {copied ? "Copied" : "Copy"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadQrStickerPng({
+                    svgId: "customer-refer-qr",
+                    filename: `fresh-juice-point-invite-${refCode}.png`,
+                    theme: "referral",
+                    shopName,
+                    tagline: data?.shop.tagline ?? "Pressed fresh every glass",
+                    logoUrl: data?.shop.logo_url,
+                    badgeText: "FRIEND INVITE REWARD",
+                    subtitle: `Code: ${refCode}`,
+                    footerTitle: "SCAN TO JOIN & EARN",
+                    footerSubtitle: "Unlock your welcome reward on first visit",
+                  })
+                }
+                className="btn-chunky btn-chunky-grape flex min-h-[48px] items-center justify-center gap-1 rounded-2xl text-xs font-extrabold"
+              >
+                <Download className="h-4 w-4 shrink-0" />
+                Save
               </button>
             </div>
           </section>

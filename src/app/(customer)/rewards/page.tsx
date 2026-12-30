@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { QRCodeSVG } from "qrcode.react";
-import { Gift, QrCode, RefreshCw, TicketPercent, Trash2, X } from "lucide-react";
+import { Download, Gift, QrCode, RefreshCw, TicketPercent, Trash2, X } from "lucide-react";
+import { ColorfulQr } from "@/components/shared/ColorfulQr";
 import { formatInr } from "@/lib/domain/money";
 import { useCustomerMe } from "@/lib/hooks/useCustomerMe";
 import { removeLocalSavedCoupon } from "@/lib/offline/saved-coupons";
+import { downloadQrStickerPng } from "@/lib/qr/download-qr-png";
 import type { SavedCouponDto } from "@/lib/types/domain";
 
 export default function CustomerRewardsPage() {
@@ -206,19 +207,46 @@ export default function CustomerRewardsPage() {
             <h2 className="mt-2 font-display text-xl font-extrabold text-berry-ink">
               {showCoupon.label}
             </h2>
-            <div className="mx-auto my-4 w-fit rounded-2xl border-2 border-dashed border-mango bg-white p-3">
-              <QRCodeSVG
+            <div className="mx-auto my-3 w-fit">
+              <ColorfulQr
+                svgId="reward-modal-qr"
                 value={
                   typeof window !== "undefined"
                     ? `${window.location.origin}/c/${showCoupon.token}`
                     : showCoupon.token
                 }
-                size={180}
-                fgColor="#2B1B3D"
+                theme="gift"
+                size={132}
+                logoSrc={data?.shop.logo_url}
               />
             </div>
             <p className="text-xs font-bold text-grape">Show this QR to the counter while billing</p>
-            <p className="mt-1 font-mono text-[10px] text-berry-ink/50 break-all">{showCoupon.token}</p>
+            <button
+              type="button"
+              onClick={() =>
+                void downloadQrStickerPng({
+                  svgId: "reward-modal-qr",
+                  filename: `gift-${showCoupon.label}-${showCoupon.token.slice(0, 8)}.png`,
+                  theme: "gift",
+                  shopName: data?.shop.shop_name ?? "Fresh Juice Point",
+                  tagline: data?.shop.tagline ?? "Pressed fresh every glass",
+                  logoUrl: data?.shop.logo_url,
+                  badgeText:
+                    showCoupon.discount_type === "percent"
+                      ? `${showCoupon.discount_value / 100}% OFF`
+                      : `${formatInr(showCoupon.discount_value)} OFF`,
+                  subtitle: showCoupon.label,
+                  footerTitle: "ONE-TIME GIFT QR · SHOW AT COUNTER",
+                  footerSubtitle: `Valid till ${new Date(showCoupon.expires_at).toLocaleDateString("en-IN")}`,
+                  codeText: showCoupon.token,
+                })
+              }
+              className="btn-chunky btn-chunky-mango mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-2xl text-xs font-extrabold"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Download Colorful QR
+            </button>
+            <p className="mt-2 font-mono text-[10px] text-berry-ink/50 break-all">{showCoupon.token}</p>
           </div>
         </div>
       )}
