@@ -414,10 +414,7 @@ export async function downloadLoyaltyCardPng(opts: {
   const qrImg = await svgElementToImage(svgEl);
   if (!qrImg) return false;
   const logoSrc = opts.logoUrl && opts.logoUrl.startsWith("/") ? opts.logoUrl : "/logo.png";
-  const [logoImg, bannerImg] = await Promise.all([
-    loadImageSafe(logoSrc).then((im) => im ?? loadImageSafe("/logo.png")),
-    loadImageSafe("/logo-banner.png"),
-  ]);
+  const logoImg = (await loadImageSafe(logoSrc)) ?? (await loadImageSafe("/logo.png"));
 
   const W = 680;
   const H = 390;

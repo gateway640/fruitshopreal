@@ -40,7 +40,6 @@ function UniqueStickerCard({
   svgId,
   shopName,
   logoUrl,
-  tagline,
   qrValue,
   boardSize,
   rewardText,
@@ -51,7 +50,6 @@ function UniqueStickerCard({
   svgId: string;
   shopName: string;
   logoUrl?: string | null;
-  tagline?: string | null;
   qrValue: string;
   boardSize: number;
   rewardText?: string | null;
@@ -400,7 +398,6 @@ export default function AdminOffersPage() {
                 svgId="shop-qr-standee"
                 shopName={shopName}
                 logoUrl={settings?.logo_url}
-                tagline={settings?.tagline}
                 qrValue={shopQrUrl}
                 boardSize={boardSize}
               />
