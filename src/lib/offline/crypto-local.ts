@@ -3,8 +3,12 @@ let seqCounter = 0;
 
 export function generateUuidV7(): string {
   const now = Date.now();
-  if (now === lastTimestampMs) {
-    seqCounter = (seqCounter + 1) & 0x0fff;
+  if (now <= lastTimestampMs) {
+    seqCounter += 1;
+    if (seqCounter > 0x0fff) {
+      lastTimestampMs += 1;
+      seqCounter = 0;
+    }
   } else {
     lastTimestampMs = now;
     const rand = new Uint8Array(2);
@@ -15,7 +19,7 @@ export function generateUuidV7(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
 
-  const ts = BigInt(now);
+  const ts = BigInt(lastTimestampMs);
   bytes[0] = Number((ts >> 40n) & 0xffn);
   bytes[1] = Number((ts >> 32n) & 0xffn);
   bytes[2] = Number((ts >> 24n) & 0xffn);
