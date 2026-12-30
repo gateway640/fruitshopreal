@@ -13,7 +13,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { CustomerMilestoneDto, DiscountType } from "@/lib/types/domain";
 
 function milestoneBadgeLabel(rule: { discount_type: string; discount_value: number }): string {
-  if (rule.discount_type === "free_item") return "FREE";
+  if (rule.discount_type === "free_item") return "FREE JUICE";
   if (rule.discount_type === "percent") return `${Math.round(rule.discount_value / 100)}%`;
   return formatInr(rule.discount_value);
 }

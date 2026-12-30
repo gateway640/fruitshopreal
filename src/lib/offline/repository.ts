@@ -360,18 +360,57 @@ export async function savePaidBillAtomic(params: {
         });
       }
 
-      // Guard against double-using a one-time coupon inside the atomic transaction
+      // Guard against over-using a single/multi-use Gift QR inside the atomic transaction
+      let usedCouponUpdate: {
+        id: string;
+        status: "unused" | "used";
+        used_count: number;
+        max_uses: number;
+        used_bill_id: string;
+        used_at: string;
+      } | null = null;
       if (bill.applied_coupon_id) {
         const couponRow = await db.coupons.get(bill.applied_coupon_id);
-        if (!couponRow || couponRow.status !== "unused") {
-          throw new Error("This coupon has already been used or disabled.");
+        if (!couponRow || couponRow.status === "disabled") {
+          throw new Error("This gift QR has been disabled or not found.");
         }
+        const maxUses = Math.max(1, couponRow.max_uses ?? 1);
+        const usedCount = couponRow.used_count ?? (couponRow.status === "used" ? maxUses : 0);
+        if (couponRow.status === "used" || usedCount >= maxUses) {
+          throw new Error(
+            maxUses > 1
+              ? `All ${maxUses} uses of this gift QR have been redeemed.`
+              : "This gift QR has already been used."
+          );
+        }
+        if (customer) {
+          const priorForCust = await db.bills
+            .where("customer_id")
+            .equals(customer.id)
+            .filter((b) => b.status === "paid" && b.applied_coupon_id === couponRow.id)
+            .first();
+          if (priorForCust) {
+            throw new Error(`${customer.name} has already used this gift QR.`);
+          }
+        }
+        const nextUsed = usedCount + 1;
+        const nextStatus: "unused" | "used" = nextUsed >= maxUses ? "used" : "unused";
         await db.coupons.update(bill.applied_coupon_id, {
-          status: "used",
+          status: nextStatus,
+          used_count: nextUsed,
+          max_uses: maxUses,
           used_bill_id: billId,
           used_at: nowIso,
           updated_at: nowIso,
         });
+        usedCouponUpdate = {
+          id: bill.applied_coupon_id,
+          status: nextStatus,
+          used_count: nextUsed,
+          max_uses: maxUses,
+          used_bill_id: billId,
+          used_at: nowIso,
+        };
       }
 
       // Mark selected check-in AND any other active waiting check-in for this customer as billed
@@ -566,6 +605,7 @@ export async function savePaidBillAtomic(params: {
           updated_customer: updatedCustForSync,
           used_reward_id: bill.applied_reward_id,
           used_coupon_id: bill.applied_coupon_id,
+          used_coupon_update: usedCouponUpdate,
         },
         `bill_bundle:create:${billId}`
       );
@@ -670,17 +710,22 @@ export async function cancelBillAtomic(params: {
       }
       if (reversalMovements.length > 0) await db.stock_movements.bulkPut(reversalMovements);
 
-      // 2. Restore applied coupon if unused/not expired/disabled
+      // 2. Restore applied coupon usage (works for both 1-use and shared multi-use Gift QRs)
       let restoredCoupon: CouponRecord | null = null;
       if (bill.applied_coupon_id) {
         const coupon = await db.coupons.get(bill.applied_coupon_id);
-        if (coupon && coupon.status === "used" && coupon.used_bill_id === bill.id) {
+        if (coupon && coupon.status !== "disabled") {
+          const maxUses = Math.max(1, coupon.max_uses ?? 1);
+          const currentUsed = coupon.used_count ?? (coupon.status === "used" ? maxUses : 1);
+          const nextUsed = Math.max(0, currentUsed - 1);
           const isExpired = new Date(coupon.expires_at).getTime() < now.getTime();
           restoredCoupon = {
             ...coupon,
-            status: isExpired ? "expired" : "unused",
-            used_bill_id: null,
-            used_at: null,
+            max_uses: maxUses,
+            used_count: nextUsed,
+            status: isExpired ? "expired" : nextUsed >= maxUses ? "used" : "unused",
+            used_bill_id: nextUsed === 0 ? null : coupon.used_bill_id === bill.id ? null : coupon.used_bill_id,
+            used_at: nextUsed === 0 ? null : coupon.used_bill_id === bill.id ? null : coupon.used_at,
             updated_at: nowIso,
           };
           await db.coupons.put(restoredCoupon);
@@ -1117,11 +1162,12 @@ export async function generateCouponBatchLocal(params: {
   discountValue: number;
   minBillPaise: number;
   maxDiscountPaise: number | null;
-  quantity: number;
+  quantity: number; // Max number of people who can redeem this single shared QR
   expiresAtIso: string;
 }): Promise<{ batch: CouponBatchRecord; coupons: CouponRecord[] }> {
   const db = getPosLocalDb();
   const nowIso = new Date().toISOString();
+  const maxUses = Math.max(1, Math.min(1000, Math.round(params.quantity || 1)));
   const batch: CouponBatchRecord = {
     id: generateUuidV7(),
     name: params.name.trim(),
@@ -1129,16 +1175,16 @@ export async function generateCouponBatchLocal(params: {
     discount_value: params.discountValue,
     min_bill_paise: params.minBillPaise,
     max_discount_paise: params.maxDiscountPaise,
-    quantity: params.quantity,
+    quantity: maxUses,
     expires_at: params.expiresAtIso,
     created_at: nowIso,
   };
 
-  const coupons: CouponRecord[] = [];
-  for (let i = 0; i < params.quantity; i++) {
-    const token = `cpn_${randomTokenHex(10)}`;
-    const tokenHash = await sha256Hex(token);
-    coupons.push({
+  // Create ONE single shared Gift QR usable up to `maxUses` times (instead of N separate QRs)
+  const token = `cpn_${randomTokenHex(10)}`;
+  const tokenHash = await sha256Hex(token);
+  const coupons: CouponRecord[] = [
+    {
       id: generateUuidV7(),
       batch_id: batch.id,
       token,
@@ -1152,10 +1198,12 @@ export async function generateCouponBatchLocal(params: {
       expires_at: batch.expires_at,
       used_at: null,
       used_bill_id: null,
+      max_uses: maxUses,
+      used_count: 0,
       created_at: nowIso,
       updated_at: nowIso,
-    });
-  }
+    },
+  ];
 
   await db.transaction("rw", [db.coupon_batches, db.coupons, db.sync_outbox, db.sync_meta], async () => {
     await db.coupon_batches.put(batch);

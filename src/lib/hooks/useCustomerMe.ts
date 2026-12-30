@@ -80,7 +80,7 @@ export interface CustomerMeResponse {
 const DEFAULT_FALLBACK: CustomerMeResponse = {
   authenticated: false,
   shop: {
-    shop_name: "Fresh Juice Point",
+    shop_name: "Sip n Smile",
     tagline: "Pressed fresh every glass",
     logo_url: "/logo.png",
     sticker_board_size: 10,

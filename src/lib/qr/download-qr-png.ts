@@ -90,8 +90,15 @@ export interface QrStickerDownloadOptions {
   footerTitle: string;
   footerSubtitle?: string | null;
   codeText?: string | null;
+  showStampPreview?: boolean;
+  boardSize?: number;
+  steps?: readonly string[];
 }
 
+/**
+ * Renders a crisp, print-ready Mini-A4 portrait sticker PNG (744 x 1052 px, exact 210:297 A4 ratio)
+ * preserving vibrant gradients, shop logo, 10th-stamp reward visual, colorful QR, and clear steps.
+ */
 async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLCanvasElement | null> {
   const svgEl = document.getElementById(opts.svgId) as unknown as SVGSVGElement | null;
   if (!svgEl) return null;
@@ -103,8 +110,9 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
   const logoImg = (await loadImageSafe(logoSrc)) ?? (await loadImageSafe("/logo.png"));
 
   const palette = QR_THEME_COLORS[opts.theme];
-  const W = 680;
-  const H = 840;
+  // Exact A4 portrait aspect ratio (210 : 297)
+  const W = 744;
+  const H = 1052;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -112,14 +120,15 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
   if (!ctx) return null;
 
   // Soft tinted outer background
-  ctx.fillStyle = opts.theme === "gift" ? "#FFF7F5" : opts.theme === "referral" ? "#FAF5FF" : "#F3FBF7";
+  ctx.fillStyle =
+    opts.theme === "gift" ? "#FFF5F7" : opts.theme === "referral" ? "#FAF5FF" : "#F0FBF6";
   ctx.fillRect(0, 0, W, H);
 
-  // Main rounded white sticker card
-  const cx = 36;
-  const cy = 32;
-  const cw = W - 72;
-  const ch = H - 64;
+  // Main rounded A4 poster card
+  const cx = 34;
+  const cy = 34;
+  const cw = W - 68;
+  const ch = H - 68;
   ctx.save();
   drawRoundRect(ctx, cx, cy, cw, ch, 38);
   ctx.fillStyle = "#FFFFFF";
@@ -127,7 +136,7 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
   ctx.clip();
 
   // Colorful gradient header
-  const headerH = 224;
+  const headerH = 250;
   const grad = ctx.createLinearGradient(cx, cy, cx + cw, cy + headerH);
   grad.addColorStop(0, palette.frameGradientFrom);
   grad.addColorStop(0.55, palette.frameGradientMid);
@@ -135,20 +144,20 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
   ctx.fillStyle = grad;
   ctx.fillRect(cx, cy, cw, headerH);
 
-  // Decorative subtle fruit-bubble circles in header
+  // Subtle decorative bubbles in header
   ctx.fillStyle = "rgba(255,255,255,0.14)";
   ctx.beginPath();
-  ctx.arc(cx + 68, cy + 56, 56, 0, Math.PI * 2);
+  ctx.arc(cx + 76, cy + 64, 62, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(cx + cw - 54, cy + 178, 72, 0, Math.PI * 2);
+  ctx.arc(cx + cw - 62, cy + 196, 82, 0, Math.PI * 2);
   ctx.fill();
 
   // Logo inside crisp cream tile
-  const logoBox = 86;
+  const logoBox = 98;
   const lx = (W - logoBox) / 2;
-  const ly = cy + 28;
-  drawRoundRect(ctx, lx, ly, logoBox, logoBox, 22);
+  const ly = cy + 32;
+  drawRoundRect(ctx, lx, ly, logoBox, logoBox, 24);
   ctx.fillStyle = "#FFF8EC";
   ctx.fill();
   if (logoImg) {
@@ -158,27 +167,26 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
   // Shop name & tagline
   ctx.textAlign = "center";
   ctx.fillStyle = "#FFFFFF";
-  const shopText = fitText(ctx, opts.shopName.toUpperCase(), cw - 60, 34, 900);
-  ctx.font = "900 34px Inter, system-ui, -apple-system, sans-serif";
-  ctx.fillText(shopText, W / 2, ly + logoBox + 46);
+  ctx.font = "900 40px Inter, system-ui, -apple-system, sans-serif";
+  ctx.fillText(fitText(ctx, opts.shopName.toUpperCase(), cw - 60, 40, 900), W / 2, ly + logoBox + 52);
 
   if (opts.tagline) {
-    ctx.fillStyle = "rgba(255,255,255,0.94)";
-    ctx.font = "600 20px Inter, system-ui, -apple-system, sans-serif";
-    ctx.fillText(fitText(ctx, opts.tagline, cw - 72, 20, 600), W / 2, ly + logoBox + 78);
+    ctx.fillStyle = "rgba(255,255,255,0.95)";
+    ctx.font = "600 22px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillText(fitText(ctx, opts.tagline, cw - 72, 22, 600), W / 2, ly + logoBox + 86);
   }
 
-  // Colorful reward pill badge
-  const badgeY = cy + headerH + 34;
-  ctx.font = "900 22px Inter, system-ui, -apple-system, sans-serif";
-  const badgeLabel = fitText(ctx, opts.badgeText, cw - 96, 22, 900);
-  const bw = Math.min(cw - 72, ctx.measureText(badgeLabel).width + 52);
-  const bh = 46;
-  drawRoundRect(ctx, (W - bw) / 2, badgeY, bw, bh, 23);
+  // Reward pill badge
+  let cursorY = cy + headerH + 34;
+  ctx.font = "900 24px Inter, system-ui, -apple-system, sans-serif";
+  const badgeLabel = fitText(ctx, opts.badgeText, cw - 92, 24, 900);
+  const bw = Math.min(cw - 64, ctx.measureText(badgeLabel).width + 54);
+  const bh = 50;
+  drawRoundRect(ctx, (W - bw) / 2, cursorY, bw, bh, 25);
   ctx.fillStyle =
     opts.theme === "gift" ? "#FEF3C7" : opts.theme === "referral" ? "#F3E8FF" : "#DCFCE7";
   ctx.fill();
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.5;
   ctx.strokeStyle =
     opts.theme === "gift" ? "#F59E0B" : opts.theme === "referral" ? "#9333EA" : "#10B981";
   ctx.stroke();
@@ -186,32 +194,86 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
   ctx.fillStyle =
     opts.theme === "gift" ? "#92400E" : opts.theme === "referral" ? "#5B21B6" : "#065F46";
   ctx.textBaseline = "middle";
-  ctx.fillText(badgeLabel, W / 2, badgeY + bh / 2 + 1);
+  ctx.fillText(badgeLabel, W / 2, cursorY + bh / 2 + 1);
   ctx.textBaseline = "alphabetic";
+  cursorY += bh + 22;
 
-  let cursorY = badgeY + bh + 28;
   if (opts.subtitle) {
     ctx.fillStyle = "#1A1D23";
-    ctx.font = "800 23px Inter, system-ui, -apple-system, sans-serif";
-    ctx.fillText(fitText(ctx, opts.subtitle, cw - 72, 23, 800), W / 2, cursorY + 8);
-    cursorY += 38;
+    ctx.font = "800 26px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillText(fitText(ctx, opts.subtitle, cw - 72, 26, 800), W / 2, cursorY + 12);
+    cursorY += 42;
+  }
+
+  // Mini 10-stamp tracker highlighting the actual 10th stamp = FREE JUICE
+  if (opts.showStampPreview) {
+    const total = Math.max(2, Math.min(12, opts.boardSize ?? 10));
+    const stripW = cw - 76;
+    const stripX = cx + 38;
+    const stripY = cursorY + 2;
+    drawRoundRect(ctx, stripX, stripY, stripW, 82, 20);
+    ctx.fillStyle = "#FFF8EC";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#FCD34D";
+    ctx.stroke();
+
+    const gap = 8;
+    const cellR = 20;
+    const totalRowW = total * (cellR * 2) + (total - 1) * gap;
+    let sx = (W - totalRowW) / 2 + cellR;
+    const sy = stripY + 34;
+    for (let i = 1; i <= total; i++) {
+      const isLast = i === total;
+      ctx.beginPath();
+      ctx.arc(sx, sy, isLast ? cellR + 4 : cellR, 0, Math.PI * 2);
+      if (isLast) {
+        ctx.fillStyle = "#FF4D6D";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#FFB300";
+        ctx.stroke();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "900 15px Inter, system-ui, sans-serif";
+      } else {
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#10B981";
+        ctx.stroke();
+        ctx.fillStyle = "#065F46";
+        ctx.font = "800 14px Inter, system-ui, sans-serif";
+      }
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(i), sx, sy + 1);
+      sx += cellR * 2 + gap;
+    }
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#B41F4A";
+    ctx.font = "900 13px Inter, system-ui, sans-serif";
+    ctx.fillText(
+      `STAMP #${total} = 1 FREE JUICE REWARD!`,
+      W / 2,
+      stripY + 71
+    );
+    cursorY = stripY + 102;
   }
 
   // Compact colorful QR box with clean dashed border
-  const qrFrameSize = opts.subtitle ? 290 : 322;
+  const qrFrameSize = opts.showStampPreview ? 326 : 364;
   const qrX = (W - qrFrameSize) / 2;
-  const qrY = cursorY + 4;
-  drawRoundRect(ctx, qrX, qrY, qrFrameSize, qrFrameSize, 26);
+  const qrY = cursorY + (opts.showStampPreview ? 10 : 28);
+  drawRoundRect(ctx, qrX, qrY, qrFrameSize, qrFrameSize, 28);
   ctx.fillStyle = "#FFFFFF";
   ctx.fill();
   ctx.save();
-  ctx.setLineDash([10, 8]);
+  ctx.setLineDash([11, 8]);
   ctx.lineWidth = 4;
   ctx.strokeStyle = palette.frameGradientTo;
   ctx.stroke();
   ctx.restore();
 
-  const innerPad = 18;
+  const innerPad = 20;
   const drawSize = qrFrameSize - innerPad * 2;
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(qrImg, qrX + innerPad, qrY + innerPad, drawSize, drawSize);
@@ -219,7 +281,7 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
 
   // Center crisp logo cleanly over QR excavated zone
   if (palette.showLogo && logoImg) {
-    const centerBox = Math.round(drawSize * 0.23);
+    const centerBox = Math.round(drawSize * 0.22);
     const centerX = (W - centerBox) / 2;
     const centerY = qrY + innerPad + (drawSize - centerBox) / 2;
     drawRoundRect(ctx, centerX - 6, centerY - 6, centerBox + 12, centerBox + 12, 16);
@@ -228,27 +290,55 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
     ctx.drawImage(logoImg, centerX, centerY, centerBox, centerBox);
   }
 
-  // Footer title & subtitle
+  // Footer CTA pill
   const footerY = qrY + qrFrameSize + 44;
-  drawRoundRect(ctx, cx + 64, footerY - 26, cw - 128, 42, 21);
+  drawRoundRect(ctx, cx + 62, footerY - 24, cw - 124, 48, 24);
   ctx.fillStyle = opts.theme === "gift" ? "#1F2937" : palette.fg;
   ctx.fill();
   ctx.fillStyle = "#FFFFFF";
   ctx.textBaseline = "middle";
-  ctx.font = "900 18px Inter, system-ui, -apple-system, sans-serif";
-  ctx.fillText(fitText(ctx, opts.footerTitle.toUpperCase(), cw - 156, 18, 900), W / 2, footerY - 4);
+  ctx.font = "900 19px Inter, system-ui, -apple-system, sans-serif";
+  ctx.fillText(fitText(ctx, opts.footerTitle.toUpperCase(), cw - 154, 19, 900), W / 2, footerY);
   ctx.textBaseline = "alphabetic";
 
-  if (opts.footerSubtitle) {
-    ctx.fillStyle = "#475467";
-    ctx.font = "700 19px Inter, system-ui, -apple-system, sans-serif";
-    ctx.fillText(fitText(ctx, opts.footerSubtitle, cw - 72, 19, 700), W / 2, footerY + 46);
-  }
-
-  if (opts.codeText) {
-    ctx.fillStyle = "#667085";
-    ctx.font = "600 15px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillText(fitText(ctx, opts.codeText, cw - 80, 15, 600), W / 2, cy + ch - 26);
+  if (opts.steps && opts.steps.length > 0) {
+    const boxY = footerY + 42;
+    const boxH = 82;
+    drawRoundRect(ctx, cx + 44, boxY, cw - 88, boxH, 20);
+    ctx.fillStyle = "#ECFDF5";
+    ctx.fill();
+    const stepColors = ["#059669", "#F59E0B", "#FF4D6D"];
+    const colW = (cw - 88) / opts.steps.length;
+    opts.steps.forEach((step, idx) => {
+      const mx = cx + 44 + colW * idx + colW / 2;
+      ctx.beginPath();
+      ctx.arc(mx, boxY + 28, 17, 0, Math.PI * 2);
+      ctx.fillStyle = stepColors[idx % stepColors.length]!;
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "900 16px Inter, system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(idx + 1), mx, boxY + 29);
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = "#1A1D23";
+      ctx.font = "800 17px Inter, system-ui, sans-serif";
+      ctx.fillText(step, mx, boxY + 67);
+    });
+  } else {
+    if (opts.footerSubtitle) {
+      ctx.fillStyle = "#475467";
+      ctx.font = "700 21px Inter, system-ui, -apple-system, sans-serif";
+      ctx.fillText(fitText(ctx, opts.footerSubtitle, cw - 72, 21, 700), W / 2, footerY + 56);
+    }
+    if (opts.codeText) {
+      ctx.fillStyle = "#667085";
+      ctx.font = "600 16px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(
+        fitText(ctx, opts.codeText, cw - 80, 16, 600),
+        W / 2,
+        opts.footerSubtitle ? footerY + 96 : footerY + 56
+      );
+    }
   }
 
   ctx.restore();
@@ -270,14 +360,15 @@ export async function downloadQrStickerPng(opts: QrStickerDownloadOptions): Prom
 }
 
 /**
- * Exports a print-ready 2x2 colorful table sticker sheet (4 compact cards with cut guides).
+ * Exports a print-ready A4 2x2 table sticker sheet (1240 x 1754 px, true A4 ratio)
+ * with 4 compact mini-A4 cards and dashed cut guides.
  */
 export async function downloadQrSheet4Png(opts: QrStickerDownloadOptions): Promise<boolean> {
   const single = await renderQrCardCanvas(opts);
   if (!single) return false;
 
   const sheetW = 1240;
-  const sheetH = 1520;
+  const sheetH = 1754;
   const canvas = document.createElement("canvas");
   canvas.width = sheetW;
   canvas.height = sheetH;
@@ -300,10 +391,10 @@ export async function downloadQrSheet4Png(opts: QrStickerDownloadOptions): Promi
   ctx.stroke();
   ctx.restore();
 
-  const pad = 34;
+  const pad = 28;
   const cellW = sheetW / 2 - pad * 1.4;
   const cellH = sheetH / 2 - pad * 1.4;
-  const positions = [
+  const positions: ReadonlyArray<readonly [number, number]> = [
     [pad, pad],
     [sheetW / 2 + pad * 0.4, pad],
     [pad, sheetH / 2 + pad * 0.4],
@@ -318,7 +409,7 @@ export async function downloadQrSheet4Png(opts: QrStickerDownloadOptions): Promi
 }
 
 /**
- * Exports a crisp compact wallet-sized (640x380) colorful loyalty card PNG.
+ * Exports a crisp compact wallet-sized (680x390) colorful loyalty card PNG.
  */
 export async function downloadLoyaltyCardPng(opts: {
   svgId: string;
@@ -353,7 +444,6 @@ export async function downloadLoyaltyCardPng(opts: {
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Logo + Shop Name
   if (logoImg) {
     drawRoundRect(ctx, 48, 48, 66, 66, 16);
     ctx.fillStyle = "#FFF8EC";
@@ -376,7 +466,6 @@ export async function downloadLoyaltyCardPng(opts: {
   ctx.fillText("Show this card at every visit", 48, 260);
   ctx.fillText("to collect fruit stickers!", 48, 286);
 
-  // Compact colorful QR on right
   const qSize = 216;
   const qx = W - qSize - 48;
   const qy = (H - qSize) / 2;

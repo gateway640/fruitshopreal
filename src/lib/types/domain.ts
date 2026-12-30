@@ -218,6 +218,8 @@ export interface CouponRecord {
   expires_at: string;
   used_at: string | null;
   used_bill_id: string | null;
+  max_uses?: number;
+  used_count?: number;
   claimed_by_customer_id?: string | null;
   claimed_at?: string | null;
   created_at: string;
@@ -243,6 +245,8 @@ export interface SavedCouponDto {
   status: "unused" | "used" | "expired" | "disabled";
   expires_at: string;
   used_at: string | null;
+  max_uses?: number;
+  used_count?: number;
   saved_at?: string;
 }
 

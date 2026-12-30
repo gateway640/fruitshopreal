@@ -4,7 +4,7 @@ import {
   hasSupabaseAdminEnv,
   hashOpaqueToken,
 } from "@/lib/auth/customer-session";
-import { normalizeCouponStatus } from "@/lib/auth/saved-coupons-cookie";
+import { enrichCouponsUsage, normalizeCouponStatus } from "@/lib/auth/saved-coupons-cookie";
 import { extractQrToken } from "@/lib/offline/saved-coupons";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -25,7 +25,7 @@ export async function GET(req: Request) {
   const { data } = await admin
     .from("coupons")
     .select(
-      "id, token, label, discount_type, discount_value, min_bill_paise, max_discount_paise, status, expires_at, used_at"
+      "id, batch_id, token, label, discount_type, discount_value, min_bill_paise, max_discount_paise, status, expires_at, used_at"
     )
     .eq("token_hash", hashOpaqueToken(token))
     .maybeSingle();
@@ -40,11 +40,16 @@ export async function GET(req: Request) {
     );
   }
 
+  const usageMap = await enrichCouponsUsage([data]);
+  const usage = usageMap.get(data.id) ?? { max_uses: 1, used_count: data.status === "used" ? 1 : 0 };
+  const baseStatus = normalizeCouponStatus(data.status, data.expires_at);
+  const effStatus = baseStatus === "unused" && usage.used_count >= usage.max_uses ? "used" : baseStatus;
+
   const customerId = await getAuthenticatedCustomerId();
   let claimedByOther = false;
   let claimedByMe = false;
 
-  if (customerId) {
+  if (customerId && usage.max_uses <= 1) {
     const { data: claimRow, error: claimErr } = await admin
       .from("coupons")
       .select("claimed_by_customer_id")
@@ -65,9 +70,11 @@ export async function GET(req: Request) {
     discount_value: Number(data.discount_value),
     min_bill_paise: Number(data.min_bill_paise),
     max_discount_paise: data.max_discount_paise != null ? Number(data.max_discount_paise) : null,
-    status: normalizeCouponStatus(data.status, data.expires_at),
+    status: effStatus,
     expires_at: data.expires_at,
     used_at: data.used_at,
+    max_uses: usage.max_uses,
+    used_count: usage.used_count,
     claimed_by_me: claimedByMe,
     claimed_by_other: claimedByOther,
   });

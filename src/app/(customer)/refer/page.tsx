@@ -12,7 +12,7 @@ export default function CustomerReferPage() {
   const [copied, setCopied] = useState(false);
 
   const auth = data?.authenticated ?? false;
-  const shopName = data?.shop.shop_name ?? "Fresh Juice Point";
+  const shopName = data?.shop.shop_name ?? "Sip n Smile";
   const refCode = data?.customer?.referral_code ?? "";
   const referrals = data?.referrals ?? [];
 
@@ -108,7 +108,7 @@ export default function CustomerReferPage() {
                 onClick={() =>
                   void downloadQrStickerPng({
                     svgId: "customer-refer-qr",
-                    filename: `fresh-juice-point-invite-${refCode}.png`,
+                    filename: `sip-n-smile-invite-${refCode}.png`,
                     theme: "referral",
                     shopName,
                     tagline: data?.shop.tagline ?? "Pressed fresh every glass",

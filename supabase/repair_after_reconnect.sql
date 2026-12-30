@@ -130,9 +130,9 @@ where status <> 'synced'
 order by created_at desc
 limit 20;
 
--- 6. Gently upgrade default branding to Fresh Juice Point (leaves custom names/logos untouched)
+-- 6. Gently upgrade default branding to Sip n Smile (leaves custom names/logos untouched)
 update public.shop_settings
-set shop_name = case when shop_name = 'FreshSip Juice Bar' then 'Fresh Juice Point' else shop_name end,
-    upi_payee_name = case when upi_payee_name = 'FreshSip Juice Bar' then 'Fresh Juice Point' else upi_payee_name end,
+set shop_name = case when shop_name in ('FreshSip Juice Bar', 'Fresh Juice Point') then 'Sip n Smile' else shop_name end,
+    upi_payee_name = case when upi_payee_name in ('FreshSip Juice Bar', 'Fresh Juice Point') then 'Sip n Smile' else upi_payee_name end,
     logo_url = coalesce(nullif(logo_url, ''), '/logo.png')
 where id = 1;

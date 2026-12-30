@@ -6,6 +6,7 @@ import {
   hashOpaqueToken,
 } from "@/lib/auth/customer-session";
 import {
+  enrichCouponsUsage,
   normalizeCouponStatus,
   readSavedCouponTokensCookie,
   tryBindCouponToCustomerInDb,
@@ -40,7 +41,7 @@ export async function POST(req: Request) {
   const { data: coupon } = await admin
     .from("coupons")
     .select(
-      "id, token, label, discount_type, discount_value, min_bill_paise, max_discount_paise, status, expires_at, used_at"
+      "id, batch_id, token, label, discount_type, discount_value, min_bill_paise, max_discount_paise, status, expires_at, used_at"
     )
     .eq("token_hash", hashOpaqueToken(token))
     .maybeSingle();
@@ -55,13 +56,18 @@ export async function POST(req: Request) {
     );
   }
 
-  const effStatus = normalizeCouponStatus(coupon.status, coupon.expires_at);
+  const usageMap = await enrichCouponsUsage([coupon]);
+  const usage = usageMap.get(coupon.id) ?? { max_uses: 1, used_count: coupon.status === "used" ? 1 : 0 };
+  const baseStatus = normalizeCouponStatus(coupon.status, coupon.expires_at);
+  const effStatus = baseStatus === "unused" && usage.used_count >= usage.max_uses ? "used" : baseStatus;
   if (effStatus !== "unused") {
     return NextResponse.json(
       {
         error:
           effStatus === "used"
-            ? "This one-time gift sticker has already been used."
+            ? usage.max_uses > 1
+              ? `All ${usage.max_uses} uses of this gift QR have been redeemed.`
+              : "This one-time gift sticker has already been used."
             : effStatus === "expired"
               ? "This gift sticker has expired."
               : "This gift sticker has been cancelled.",
@@ -75,7 +81,11 @@ export async function POST(req: Request) {
   let linkedToAccount = false;
 
   if (customerId) {
-    const bind = await tryBindCouponToCustomerInDb({ couponId: coupon.id, customerId });
+    const bind = await tryBindCouponToCustomerInDb({
+      couponId: coupon.id,
+      customerId,
+      maxUses: usage.max_uses,
+    });
     if (bind.conflict) {
       return NextResponse.json(
         { error: "This one-time gift sticker has already been saved to another customer account." },
@@ -85,7 +95,7 @@ export async function POST(req: Request) {
     linkedToAccount = bind.ok;
   }
 
-  // Always save validated token in cookie so even guest scans or pre-migration DBs display it on dashboard
+  // Always save validated token in cookie so even guest scans or shared QRs display on dashboard
   const existingTokens = await readSavedCouponTokensCookie();
   await writeSavedCouponTokensCookie([coupon.token, ...existingTokens]);
 
@@ -103,6 +113,8 @@ export async function POST(req: Request) {
       status: effStatus,
       expires_at: coupon.expires_at,
       used_at: coupon.used_at,
+      max_uses: usage.max_uses,
+      used_count: usage.used_count,
       saved_at: new Date().toISOString(),
     },
   });

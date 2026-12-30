@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   Ban,
   Check,
@@ -64,9 +64,11 @@ function UniqueStickerCard({
   return (
     <div
       className={[
-        "relative flex flex-col items-center overflow-hidden rounded-[22px] border-2 bg-white text-center shadow-md print:shadow-none break-inside-avoid",
+        "relative flex flex-col items-center justify-between overflow-hidden rounded-[22px] border-2 bg-white text-center shadow-md print:shadow-none break-inside-avoid",
         isOneTime ? "border-rose-400" : "border-emerald-500",
-        compact ? "p-3" : "w-full max-w-[312px]",
+        compact
+          ? "min-h-[396px] w-full p-3"
+          : "min-h-[536px] w-full max-w-[360px]",
       ].join(" ")}
     >
       <div
@@ -75,14 +77,14 @@ function UniqueStickerCard({
           isOneTime
             ? "bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500"
             : "bg-gradient-to-r from-emerald-600 via-teal-500 to-lime-500",
-          compact ? "-mx-3 -mt-3 mb-2.5 px-3 py-2.5" : "px-5 py-3.5",
+          compact ? "-mx-3 -mt-3 px-3 py-2.5" : "px-5 py-4",
         ].join(" ")}
       >
-        <div className="mb-1 flex items-center justify-center">
+        <div className="mb-1.5 flex items-center justify-center">
           <BrandLogo
             src={logoUrl}
             alt={shopName}
-            size={compact ? 34 : 48}
+            size={compact ? 36 : 52}
             className="rounded-xl bg-cream p-0.5 shadow-md"
           />
         </div>
@@ -90,7 +92,7 @@ function UniqueStickerCard({
           className={
             compact
               ? "text-xs font-black uppercase tracking-wide"
-              : "text-base font-black uppercase tracking-wide"
+              : "text-lg font-black uppercase tracking-wide"
           }
         >
           {shopName}
@@ -98,7 +100,7 @@ function UniqueStickerCard({
         {!compact && tagline && <p className="text-[11px] font-semibold opacity-95">{tagline}</p>}
       </div>
 
-      <div className={compact ? "px-1" : "px-4 pt-3"}>
+      <div className={compact ? "w-full px-1 pt-1" : "w-full px-4 pt-2"}>
         {isOneTime ? (
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[11px] font-black text-amber-900">
@@ -117,21 +119,21 @@ function UniqueStickerCard({
         )}
       </div>
 
-      <div className={compact ? "my-2" : "my-3"}>
+      <div className={compact ? "my-1.5" : "my-2"}>
         <ColorfulQr
           svgId={svgId}
           value={qrValue}
           theme={isOneTime ? "gift" : "shop"}
-          size={compact ? 102 : 136}
+          size={compact ? 104 : 148}
           logoSrc={logoUrl}
         />
       </div>
 
-      <div className={compact ? "w-full space-y-0.5" : "w-full space-y-2 px-4 pb-4"}>
+      <div className={compact ? "w-full space-y-1 pb-0.5" : "w-full space-y-2 px-4 pb-4"}>
         {isOneTime ? (
           <>
             <p className="inline-block rounded-full bg-gray-900 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-              ONE-TIME GIFT QR · SHOW AT COUNTER
+              GIFT QR · SHOW AT COUNTER
             </p>
             {expiryText && (
               <p className="text-[10px] font-semibold text-gray-500">Valid till {expiryText}</p>
@@ -139,40 +141,29 @@ function UniqueStickerCard({
           </>
         ) : (
           <>
-            <p
-              className={
-                compact
-                  ? "text-[11px] font-black text-emerald-800"
-                  : "text-xs font-black text-emerald-800"
-              }
-            >
-              SCAN WITH PHONE CAMERA
+            <p className="inline-block rounded-full bg-emerald-800 px-4 py-1 text-[10px] font-black uppercase tracking-wider text-white">
+              Scan with Phone Camera
             </p>
-            <p className="text-[10px] font-semibold text-gray-500">
-              Menu · Stamps · Free Juice Rewards
-            </p>
-            {!compact && (
-              <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-[12px] bg-emerald-50 p-2 text-center">
-                <div className="flex flex-col items-center gap-0.5">
-                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white">
-                    <QrCode className="h-3 w-3" />
-                  </div>
-                  <span className="text-[10px] font-bold text-gray-900">1. Scan</span>
+            <div className="grid grid-cols-3 gap-1.5 rounded-[12px] bg-emerald-50 p-2 text-center">
+              <div className="flex flex-col items-center gap-0.5">
+                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white">
+                  <QrCode className="h-3 w-3" />
                 </div>
-                <div className="flex flex-col items-center gap-0.5">
-                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-white">
-                    <Smartphone className="h-3 w-3" />
-                  </div>
-                  <span className="text-[10px] font-bold text-gray-900">2. Join</span>
-                </div>
-                <div className="flex flex-col items-center gap-0.5">
-                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-500 text-white">
-                    <Star className="h-3 w-3 fill-white" />
-                  </div>
-                  <span className="text-[10px] font-bold text-gray-900">3. Free!</span>
-                </div>
+                <span className="text-[10px] font-bold text-gray-900">1. Scan</span>
               </div>
-            )}
+              <div className="flex flex-col items-center gap-0.5">
+                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-white">
+                  <Smartphone className="h-3 w-3" />
+                </div>
+                <span className="text-[10px] font-bold text-gray-900">2. Join</span>
+              </div>
+              <div className="flex flex-col items-center gap-0.5">
+                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-500 text-white">
+                  <Gift className="h-3 w-3" />
+                </div>
+                <span className="text-[10px] font-bold text-gray-900">3. Rewards</span>
+              </div>
+            </div>
           </>
         )}
       </div>
@@ -227,10 +218,14 @@ export default function AdminOffersPage() {
     return () => clearTimeout(t);
   }, [ready, dataRevision, load]);
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => ""
+  );
   const isLocalOrigin = origin.includes("localhost") || origin.includes("127.0.0.1");
   const shopQrUrl = `${origin}/?src=shop_qr`;
-  const shopName = settings?.shop_name ?? "Fresh Juice Point";
+  const shopName = settings?.shop_name ?? "Sip n Smile";
   const boardSize = settings?.sticker_board_size ?? 10;
 
   async function handleGenerateBatch(e: React.FormEvent) {
@@ -248,7 +243,11 @@ export default function AdminOffersPage() {
       quantity: Math.min(100, Math.max(1, Number(qty || 1))),
       expiresAtIso,
     });
-    setNotice(`Created ${created.length} one-time gift QR stickers and queued cloud sync!`);
+    setNotice(
+      `Created 1 shared Gift QR valid for ${created[0]?.max_uses ?? Number(qty || 1)} ${
+        Number(qty || 1) === 1 ? "person" : "people"
+      } and queued cloud sync!`
+    );
     setCouponFilter("ready");
     await refreshSyncStatus();
     void triggerSync();
@@ -381,15 +380,16 @@ export default function AdminOffersPage() {
                   svgId: shopQrLayout === "counter" ? "shop-qr-standee" : "shop-qr-table-1",
                   filename:
                     shopQrLayout === "counter"
-                      ? "fresh-juice-point-shop-qr.png"
-                      : "fresh-juice-point-table-stickers-4up.png",
+                      ? "sip-n-smile-shop-qr-a4.png"
+                      : "sip-n-smile-table-stickers-4up-a4.png",
                   theme: "shop" as const,
                   shopName,
                   tagline: settings?.tagline ?? "Pressed fresh every glass",
                   logoUrl: settings?.logo_url,
                   badgeText: `${boardSize} STAMPS = 1 FREE JUICE!`,
+                  boardSize,
                   footerTitle: "SCAN WITH PHONE CAMERA",
-                  footerSubtitle: "See Menu · Collect Stamps · Get Free Juice",
+                  steps: ["Scan", "Join", "Rewards"],
                 };
                 const ok =
                   shopQrLayout === "counter"
@@ -477,11 +477,11 @@ export default function AdminOffersPage() {
                 />
               </label>
               <label className="text-xs font-bold">
-                How Many
+                Max People (Uses)
                 <input
                   type="number"
                   min="1"
-                  max="100"
+                  max="1000"
                   value={qty}
                   onChange={(e) => setQty(e.target.value)}
                   className="mt-1 h-10 w-full rounded-[8px] border border-pos-border bg-pos-bg px-2.5 text-xs tabular-nums"
@@ -527,11 +527,14 @@ export default function AdminOffersPage() {
                 </label>
               </div>
             </details>
+            <p className="text-[11px] font-semibold text-pos-muted">
+              Creates <strong>1 shared colorful QR</strong> that up to <strong>{Math.max(1, Number(qty || 1))}</strong> {Number(qty || 1) === 1 ? "person" : "people"} can redeem (once per customer).
+            </p>
             <button
               type="submit"
               className="h-11 w-full rounded-[10px] bg-amber-500 text-xs font-extrabold text-white shadow-sm"
             >
-              Create Gift Stickers
+              Create 1 Gift QR ({Math.max(1, Number(qty || 1))} {Number(qty || 1) === 1 ? "use" : "uses"})
             </button>
           </form>
 
@@ -589,49 +592,70 @@ export default function AdminOffersPage() {
                     cpn.discount_type === "percent"
                       ? `${cpn.discount_value / 100}% OFF`
                       : `${formatInr(cpn.discount_value)} OFF`;
+                  const maxUses = Math.max(1, cpn.max_uses ?? 1);
+                  const usedCount = Math.min(maxUses, Math.max(0, cpn.used_count ?? (eff === "used" ? maxUses : 0)));
+                  const remainingUses = Math.max(0, maxUses - usedCount);
+                  const pctUsed = Math.min(100, Math.round((usedCount / maxUses) * 100));
+                  const usageLabel =
+                    maxUses > 1 ? `${usedCount}/${maxUses} used · ${remainingUses} left` : "1 use only";
                   const waHref = `https://wa.me/?text=${encodeURIComponent(
                     `You received a ${rewardText} gift sticker at ${shopName} (${cpn.label})! Open to save it to your rewards dashboard: ${url}`
                   )}`;
                   return (
                     <div
                       key={cpn.id}
-                      className="break-inside-avoid flex flex-col items-center overflow-hidden rounded-[16px] border-2 border-rose-300 bg-white pb-3 text-center shadow-sm"
+                      className="break-inside-avoid flex flex-col items-center justify-between overflow-hidden rounded-[18px] border-2 border-rose-300 bg-white pb-3 text-center shadow-sm"
                     >
-                      <div className="flex w-full items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-2.5 py-2 text-white">
+                      <div className="flex w-full items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-2.5 py-2.5 text-white">
                         <BrandLogo
                           src={settings?.logo_url}
                           alt={shopName}
-                          size={22}
+                          size={24}
                           className="rounded-md bg-cream p-0.5"
                         />
-                        <span className="truncate text-[10px] font-black uppercase tracking-wide">
+                        <span className="truncate text-[11px] font-black uppercase tracking-wide">
                           {shopName}
                         </span>
                       </div>
-                      <span className="mt-2 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-900">
+                      <span className="mt-2.5 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-900">
                         {rewardText}
                       </span>
                       <p className="mt-1 w-full truncate px-2 text-xs font-extrabold text-pos-ink">
                         {cpn.label}
                       </p>
-                      <div className="my-2">
+                      <div className="my-2.5">
                         <ColorfulQr
                           svgId={`coupon-qr-${cpn.id}`}
                           value={url}
                           theme="gift"
-                          size={96}
+                          size={108}
                           logoSrc={settings?.logo_url}
                         />
                       </div>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
-                          eff === "unused"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-rose-100 text-rose-800"
-                        }`}
-                      >
-                        {eff === "unused" ? "Ready" : eff}
-                      </span>
+                      <div className="w-full px-3">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                              eff === "unused"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            {eff === "unused" ? "Ready" : eff}
+                          </span>
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900 tabular-nums">
+                            {usageLabel}
+                          </span>
+                        </div>
+                        {maxUses > 1 && (
+                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-amber-100">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all"
+                              style={{ width: `${pctUsed}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
                       <p className="mt-1 text-[10px] text-pos-muted">
                         Till {new Date(cpn.expires_at).toLocaleDateString("en-IN")}
                       </p>
@@ -643,20 +667,26 @@ export default function AdminOffersPage() {
                             onClick={async () => {
                               const ok = await downloadQrStickerPng({
                                 svgId: `coupon-qr-${cpn.id}`,
-                                filename: `gift-${cpn.label}-${cpn.token.slice(0, 6)}.png`,
+                                filename: `sip-n-smile-gift-${cpn.label}-${cpn.token.slice(0, 6)}.png`,
                                 theme: "gift",
                                 shopName,
                                 tagline: settings?.tagline ?? "Pressed fresh every glass",
                                 logoUrl: settings?.logo_url,
                                 badgeText: rewardText,
                                 subtitle: cpn.label,
-                                footerTitle: "ONE-TIME GIFT QR · SHOW AT COUNTER",
-                                footerSubtitle: `Valid till ${new Date(cpn.expires_at).toLocaleDateString("en-IN")}`,
+                                footerTitle:
+                                  maxUses > 1
+                                    ? `LIMITED TO ${maxUses} PEOPLE · SHOW AT COUNTER`
+                                    : "ONE-TIME GIFT QR · SHOW AT COUNTER",
+                                footerSubtitle:
+                                  maxUses > 1
+                                    ? `${remainingUses} of ${maxUses} left · Valid till ${new Date(cpn.expires_at).toLocaleDateString("en-IN")}`
+                                    : `Valid till ${new Date(cpn.expires_at).toLocaleDateString("en-IN")}`,
                                 codeText: cpn.token,
                               });
-                              if (ok) setNotice(`Downloaded colorful PNG for "${cpn.label}"!`);
+                              if (ok) setNotice(`Downloaded mini-A4 colorful PNG for "${cpn.label}"!`);
                             }}
-                            title="Download colorful gift sticker PNG"
+                            title="Download mini-A4 colorful gift sticker PNG"
                             className="inline-flex h-7 items-center gap-1 rounded bg-rose-600 px-2 text-[10px] font-bold text-white"
                           >
                             <Download className="h-3 w-3" /> Save

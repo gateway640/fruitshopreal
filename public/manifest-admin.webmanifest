@@ -1,7 +1,7 @@
 {
-  "name": "Fresh Juice Point POS",
-  "short_name": "Juice POS",
-  "description": "Offline-first Fresh Juice Point tablet POS",
+  "name": "Sip n Smile POS",
+  "short_name": "Sip n Smile",
+  "description": "Offline-first Sip n Smile fruit juice shop tablet POS",
   "start_url": "/admin",
   "scope": "/admin",
   "display": "standalone",

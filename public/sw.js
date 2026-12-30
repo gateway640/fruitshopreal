@@ -1,6 +1,6 @@
-// Fresh Juice Point Offline Shell Service Worker (v4)
+// Sip n Smile Offline Shell Service Worker (v5)
 // Never caches /api/* responses or localhost dev assets.
-const CACHE_NAME = "freshsip-shell-v4";
+const CACHE_NAME = "freshsip-shell-v5";
 const PRECACHE_URLS = [
   "/manifest-admin.webmanifest",
   "/manifest-customer.webmanifest",

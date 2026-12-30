@@ -9,13 +9,13 @@ interface BrandLogoProps {
 }
 
 /**
- * Shared Fresh Juice Point brand emblem.
+ * Shared Sip n Smile brand emblem.
  * Uses the cropped transparent `/logo.png` by default and respects any custom
  * `logo_url` configured in Shop Settings.
  */
 export function BrandLogo({
   src,
-  alt = "Fresh Juice Point logo",
+  alt = "Sip n Smile logo",
   size = 44,
   className = "",
   priority = false,

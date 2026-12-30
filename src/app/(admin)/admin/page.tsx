@@ -1064,7 +1064,7 @@ function AdminBillingPageInner() {
                               </span>
                               {rewCount > 0 && (
                                 <span className="inline-flex items-center gap-0.5 font-bold text-pos-primary">
-                                  <Gift className="h-3 w-3" /> Free!
+                                  <Gift className="h-3 w-3" /> {rewCount} reward
                                 </span>
                               )}
                             </p>

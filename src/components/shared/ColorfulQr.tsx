@@ -75,7 +75,7 @@ interface ColorfulQrProps {
 
 /**
  * Compact, high-contrast colorful QR code using Level H error correction so
- * scanners read it reliably even with the centered Fresh Juice Point emblem.
+ * scanners read it reliably even with the centered Sip n Smile emblem.
  */
 export function ColorfulQr({
   value,
@@ -124,3 +124,4 @@ export function ColorfulQr({
     </div>
   );
 }
+

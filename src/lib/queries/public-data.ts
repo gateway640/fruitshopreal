@@ -4,7 +4,7 @@ import { hasSupabaseAdminEnv } from "@/lib/auth/customer-session";
 import type { PublicShopInfo } from "@/lib/types/domain";
 
 export const DEFAULT_PUBLIC_SHOP_INFO: PublicShopInfo = {
-  shop_name: "Fresh Juice Point",
+  shop_name: "Sip n Smile",
   tagline: "Pressed fresh every glass",
   logo_url: "/logo.png",
   google_review_url: null,

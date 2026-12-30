@@ -465,18 +465,51 @@ export async function POST(req: Request) {
           );
         }
         if (usedCouponId) {
-          mustOk(
-            (
-              await admin
-                .from("coupons")
-                .update({
-                  status: "used",
-                  used_bill_id: String(bill.id),
-                  used_at: paidAt,
-                })
-                .eq("id", usedCouponId)
-            ).error
-          );
+          const [{ data: cpnRow }, { count: paidCount }] = await Promise.all([
+            admin.from("coupons").select("id, batch_id").eq("id", usedCouponId).maybeSingle(),
+            admin
+              .from("bills")
+              .select("id", { count: "exact", head: true })
+              .eq("applied_coupon_id", usedCouponId)
+              .eq("status", "paid"),
+          ]);
+          let maxUses = 1;
+          if (cpnRow?.batch_id) {
+            const { data: bRow } = await admin
+              .from("coupon_batches")
+              .select("quantity")
+              .eq("id", cpnRow.batch_id)
+              .maybeSingle();
+            if (bRow?.quantity) maxUses = Math.max(1, Number(bRow.quantity));
+          }
+          const usedCount = Math.max(1, Number(paidCount ?? 1));
+          const nextStatus = usedCount >= maxUses ? "used" : "unused";
+          const { error: updErr } = await admin
+            .from("coupons")
+            .update({
+              status: nextStatus,
+              used_bill_id: String(bill.id),
+              used_at: paidAt,
+              used_count: usedCount,
+              max_uses: maxUses,
+            } as never)
+            .eq("id", usedCouponId);
+          if (updErr && (updErr.code === "42703" || updErr.message.includes("used_count") || updErr.message.includes("max_uses"))) {
+            mustOk(
+              (
+                await admin
+                  .from("coupons")
+                  .update({
+                    status: nextStatus,
+                    used_bill_id: String(bill.id),
+                    used_at: paidAt,
+                  })
+                  .eq("id", usedCouponId)
+              ).error
+            );
+          } else {
+            mustOk(updErr);
+          }
         }
         // Resolve explicit check_in_id plus any active waiting check-ins for this customer
         const checkIds = new Set<string>(resolvedCheckInIds);
@@ -584,18 +617,56 @@ export async function POST(req: Request) {
         }
         const restoredCoupon = p.restored_coupon as Record<string, unknown> | null | undefined;
         if (restoredCoupon && typeof restoredCoupon.id === "string") {
-          mustOk(
-            (
-              await admin
-                .from("coupons")
-                .update({
-                  status: String(restoredCoupon.status ?? "unused"),
-                  used_bill_id: null,
-                  used_at: null,
-                })
-                .eq("id", restoredCoupon.id)
-            ).error
-          );
+          const [{ data: cpnRow }, { count: paidCount }] = await Promise.all([
+            admin.from("coupons").select("id, batch_id, status").eq("id", restoredCoupon.id).maybeSingle(),
+            admin
+              .from("bills")
+              .select("id", { count: "exact", head: true })
+              .eq("applied_coupon_id", restoredCoupon.id)
+              .eq("status", "paid"),
+          ]);
+          if (cpnRow && cpnRow.status !== "disabled") {
+            let maxUses = 1;
+            if (cpnRow.batch_id) {
+              const { data: bRow } = await admin
+                .from("coupon_batches")
+                .select("quantity")
+                .eq("id", cpnRow.batch_id)
+                .maybeSingle();
+              if (bRow?.quantity) maxUses = Math.max(1, Number(bRow.quantity));
+            }
+            const usedCount = Math.max(0, Number(paidCount ?? 0));
+            const targetStatus =
+              restoredCoupon.status === "expired"
+                ? "expired"
+                : usedCount >= maxUses
+                  ? "used"
+                  : "unused";
+            const { error: restErr } = await admin
+              .from("coupons")
+              .update({
+                status: targetStatus,
+                used_count: usedCount,
+                max_uses: maxUses,
+                ...(usedCount === 0 ? { used_bill_id: null, used_at: null } : {}),
+              } as never)
+              .eq("id", restoredCoupon.id);
+            if (restErr && (restErr.code === "42703" || restErr.message.includes("used_count") || restErr.message.includes("max_uses"))) {
+              mustOk(
+                (
+                  await admin
+                    .from("coupons")
+                    .update({
+                      status: targetStatus,
+                      ...(usedCount === 0 ? { used_bill_id: null, used_at: null } : {}),
+                    })
+                    .eq("id", restoredCoupon.id)
+                ).error
+              );
+            } else {
+              mustOk(restErr);
+            }
+          }
         }
         const restoredReward = p.restored_reward as Record<string, unknown> | null | undefined;
         if (restoredReward && typeof restoredReward.id === "string") {
@@ -730,8 +801,95 @@ export async function POST(req: Request) {
       } else if (ev.entity_type === "category" && ev.operation === "upsert") {
         mustOk((await admin.from("categories").upsert(p as never, { onConflict: "id" })).error);
       } else if (ev.entity_type === "menu_item" && ev.operation === "upsert") {
-        mustOk((await admin.from("menu_items").upsert(p as never, { onConflict: "id" })).error);
+        // Strip transient helper field before writing to Postgres
+        const { category_snapshot, ...cleanMenuItem } = p;
+        let resolvedCategoryId = typeof cleanMenuItem.category_id === "string" ? cleanMenuItem.category_id : null;
+
+        if (resolvedCategoryId) {
+          const { data: existingCat } = await admin
+            .from("categories")
+            .select("id")
+            .eq("id", resolvedCategoryId)
+            .maybeSingle();
+
+          if (!existingCat) {
+            const snap = category_snapshot as Record<string, unknown> | undefined;
+            const snapName = typeof snap?.name === "string" ? snap.name.trim() : "";
+
+            // Reuse existing category if one with the same name already exists in Supabase
+            if (snapName) {
+              const { data: byName } = await admin
+                .from("categories")
+                .select("id")
+                .ilike("name", snapName)
+                .maybeSingle();
+              if (byName?.id) {
+                resolvedCategoryId = byName.id;
+              } else {
+                const { error: catErr } = await admin.from("categories").upsert(
+                  {
+                    id: resolvedCategoryId,
+                    name: snapName,
+                    sort_order: Number(snap?.sort_order ?? 1),
+                    is_active: true,
+                  } as never,
+                  { onConflict: "id" }
+                );
+                if (catErr) {
+                  const { data: fallbackCat } = await admin
+                    .from("categories")
+                    .select("id")
+                    .eq("is_active", true)
+                    .order("sort_order", { ascending: true })
+                    .limit(1)
+                    .maybeSingle();
+                  if (fallbackCat?.id) resolvedCategoryId = fallbackCat.id;
+                }
+              }
+            } else {
+              // No snapshot attached (legacy queued event): pick first active category or create default
+              const { data: firstCat } = await admin
+                .from("categories")
+                .select("id")
+                .eq("is_active", true)
+                .order("sort_order", { ascending: true })
+                .limit(1)
+                .maybeSingle();
+              if (firstCat?.id) {
+                resolvedCategoryId = firstCat.id;
+              } else {
+                await admin.from("categories").upsert(
+                  {
+                    id: resolvedCategoryId,
+                    name: "Fresh Juices",
+                    sort_order: 1,
+                    is_active: true,
+                  } as never,
+                  { onConflict: "id" }
+                );
+              }
+            }
+          }
+        }
+
+        mustOk(
+          (
+            await admin
+              .from("menu_items")
+              .upsert(
+                { ...cleanMenuItem, ...(resolvedCategoryId ? { category_id: resolvedCategoryId } : {}) } as never,
+                { onConflict: "id" }
+              )
+          ).error
+        );
       } else if (ev.entity_type === "item_size" && ev.operation === "upsert") {
+        const menuId = typeof p.menu_item_id === "string" ? p.menu_item_id : null;
+        if (menuId) {
+          const { data: menuRow } = await admin.from("menu_items").select("id").eq("id", menuId).maybeSingle();
+          if (!menuRow) {
+            throw new Error(`Parent juice item missing for size ${String(p.name ?? "")}`);
+          }
+        }
         mustOk((await admin.from("item_sizes").upsert(p as never, { onConflict: "id" })).error);
       } else if (ev.entity_type === "recipe" && ev.operation === "upsert") {
         mustOk((await admin.from("recipes").upsert(p as never, { onConflict: "id" })).error);
@@ -749,7 +907,17 @@ export async function POST(req: Request) {
         }
         const coupons = (p.coupons as Array<Record<string, unknown>>) ?? [];
         if (coupons.length) {
-          mustOk((await admin.from("coupons").upsert(coupons as never[], { onConflict: "id" })).error);
+          const { error: cpnErr } = await admin.from("coupons").upsert(coupons as never[], { onConflict: "id" });
+          if (cpnErr && (cpnErr.code === "42703" || cpnErr.message.includes("max_uses") || cpnErr.message.includes("used_count"))) {
+            const stripped = coupons.map(({ max_uses: _m, used_count: _u, ...rest }) => {
+              void _m;
+              void _u;
+              return rest;
+            });
+            mustOk((await admin.from("coupons").upsert(stripped as never[], { onConflict: "id" })).error);
+          } else {
+            mustOk(cpnErr);
+          }
         }
       } else if (ev.entity_type === "coupon" && ev.operation === "update") {
         mustOk(

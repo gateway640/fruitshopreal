@@ -624,11 +624,11 @@ export default function AdminCustomersPage() {
                     <div className="flex items-center gap-1.5">
                       <BrandLogo
                         src={settings?.logo_url}
-                        alt={settings?.shop_name ?? "Fresh Juice Point"}
+                        alt={settings?.shop_name ?? "Sip n Smile"}
                         size={26}
                       />
                       <p className="text-sm font-extrabold text-pos-ink">
-                        {settings?.shop_name ?? "Fresh Juice Point"} Loyalty Card
+                        {settings?.shop_name ?? "Sip n Smile"} Loyalty Card
                       </p>
                     </div>
                     <p className="text-xs font-bold text-pos-primary">{selected.name}</p>
@@ -645,8 +645,8 @@ export default function AdminCustomersPage() {
                         onClick={() =>
                           void downloadLoyaltyCardPng({
                             svgId: `loyalty-card-qr-${activeCard.id}`,
-                            filename: `loyalty-card-${selected.name}.png`,
-                            shopName: settings?.shop_name ?? "Fresh Juice Point",
+                            filename: `sip-n-smile-card-${selected.name}.png`,
+                            shopName: settings?.shop_name ?? "Sip n Smile",
                             customerName: selected.name,
                             logoUrl: settings?.logo_url,
                           })

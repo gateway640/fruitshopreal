@@ -1,7 +1,7 @@
 {
-  "name": "Fresh Juice Point",
-  "short_name": "Fresh Juice",
-  "description": "Collect fruit stickers, unlock rewards, and browse the Fresh Juice Point menu.",
+  "name": "Sip n Smile",
+  "short_name": "Sip n Smile",
+  "description": "Collect fruit stickers, unlock rewards, and browse the Sip n Smile menu.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

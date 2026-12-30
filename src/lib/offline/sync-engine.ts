@@ -228,21 +228,36 @@ async function executePosSync(): Promise<SyncRunResult> {
     if (pending.length > 0) {
       // Keep batches small (10 events) so Vercel serverless sync calls stay fast and well under timeouts.
       const batch = pending.slice(0, 10);
+      const localCategories = await db.categories.toArray();
+      const categoryById = new Map(localCategories.map((c) => [c.id, c]));
+      const serializedEvents = batch.map((e) => {
+        const parsedPayload = JSON.parse(e.payload_json) as Record<string, unknown>;
+        // Attach category_snapshot for menu_item upserts so already-queued items never fail FK checks
+        if (
+          e.entity_type === "menu_item" &&
+          e.operation === "upsert" &&
+          typeof parsedPayload.category_id === "string"
+        ) {
+          const cat = categoryById.get(parsedPayload.category_id);
+          if (cat) {
+            parsedPayload.category_snapshot = cat;
+          }
+        }
+        return {
+          id: e.id,
+          device_id: e.device_id,
+          client_seq: e.client_seq,
+          idempotency_key: e.idempotency_key,
+          entity_type: e.entity_type,
+          operation: e.operation,
+          payload: parsedPayload,
+          created_at: e.created_at,
+        };
+      });
       const res = await fetch("/api/pos/sync/push", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          events: batch.map((e) => ({
-            id: e.id,
-            device_id: e.device_id,
-            client_seq: e.client_seq,
-            idempotency_key: e.idempotency_key,
-            entity_type: e.entity_type,
-            operation: e.operation,
-            payload: JSON.parse(e.payload_json),
-            created_at: e.created_at,
-          })),
-        }),
+        body: JSON.stringify({ events: serializedEvents }),
       });
 
       if (res.status === 401 || res.status === 403 || res.status === 503) {

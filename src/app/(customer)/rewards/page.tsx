@@ -148,7 +148,10 @@ export default function CustomerRewardsPage() {
                 <p className="mt-2 border-t border-dashed border-berry-ink/15 pt-2 text-[11px] font-bold text-berry-ink/60">
                   {cpn.min_bill_paise > 0 ? `Min bill ${formatInr(cpn.min_bill_paise)} · ` : ""}
                   {cpn.max_discount_paise ? `Max ${formatInr(cpn.max_discount_paise)} · ` : ""}
-                  {cpn.used_at
+                  {(cpn.max_uses ?? 1) > 1
+                    ? `${Math.max(0, (cpn.max_uses ?? 1) - (cpn.used_count ?? 0))} of ${cpn.max_uses} uses left · `
+                    : ""}
+                  {cpn.used_at && (cpn.max_uses ?? 1) <= 1
                     ? `Used ${new Date(cpn.used_at).toLocaleDateString("en-IN")}`
                     : `Valid until ${new Date(cpn.expires_at).toLocaleDateString("en-IN")}`}
                 </p>
@@ -228,7 +231,7 @@ export default function CustomerRewardsPage() {
                   svgId: "reward-modal-qr",
                   filename: `gift-${showCoupon.label}-${showCoupon.token.slice(0, 8)}.png`,
                   theme: "gift",
-                  shopName: data?.shop.shop_name ?? "Fresh Juice Point",
+                  shopName: data?.shop.shop_name ?? "Sip n Smile",
                   tagline: data?.shop.tagline ?? "Pressed fresh every glass",
                   logoUrl: data?.shop.logo_url,
                   badgeText:

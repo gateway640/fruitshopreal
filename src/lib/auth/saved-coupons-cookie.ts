@@ -53,15 +53,54 @@ function isMissingColumnError(err: { code?: string; message?: string } | null | 
   );
 }
 
+export async function enrichCouponsUsage<
+  T extends { id: string; batch_id?: string | null; status: string; max_uses?: number; used_count?: number },
+>(coupons: readonly T[]): Promise<Map<string, { max_uses: number; used_count: number }>> {
+  const result = new Map<string, { max_uses: number; used_count: number }>();
+  if (coupons.length === 0) return result;
+  const admin = createSupabaseAdminClient();
+  const batchIds = [
+    ...new Set(coupons.map((c) => c.batch_id).filter((id): id is string => typeof id === "string")),
+  ];
+  const ids = coupons.map((c) => c.id);
+  const [{ data: batches }, { data: paidBills }] = await Promise.all([
+    batchIds.length
+      ? admin.from("coupon_batches").select("id, quantity").in("id", batchIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; quantity: number }> }),
+    admin.from("bills").select("applied_coupon_id").in("applied_coupon_id", ids).eq("status", "paid"),
+  ]);
+  const qtyByBatch = new Map((batches ?? []).map((b) => [b.id, Math.max(1, Number(b.quantity || 1))]));
+  const countByCoupon = new Map<string, number>();
+  for (const b of paidBills ?? []) {
+    if (!b.applied_coupon_id) continue;
+    countByCoupon.set(b.applied_coupon_id, (countByCoupon.get(b.applied_coupon_id) ?? 0) + 1);
+  }
+  for (const c of coupons) {
+    const batchQty = typeof c.batch_id === "string" ? qtyByBatch.get(c.batch_id) ?? 1 : 1;
+    const maxUses = Math.max(1, Number(c.max_uses ?? batchQty ?? 1));
+    const usedCount = Math.max(
+      countByCoupon.get(c.id) ?? 0,
+      Number(c.used_count ?? (c.status === "used" ? maxUses : 0))
+    );
+    result.set(c.id, { max_uses: maxUses, used_count: usedCount });
+  }
+  return result;
+}
+
 /**
  * Persists a validated coupon token to the customer's account when the DB migration
- * (`claimed_by_customer_id`) is present. Gracefully no-ops if the migration hasn't run yet
- * so cookie/localStorage saving still works smoothly.
+ * (`claimed_by_customer_id`) is present. Allows multiple customers to save shared
+ * multi-use Gift QRs (`max_uses > 1`)!
  */
 export async function tryBindCouponToCustomerInDb(params: {
   couponId: string;
   customerId: string;
+  maxUses?: number;
 }): Promise<{ ok: boolean; conflict?: boolean; migrated: boolean }> {
+  // For shared multi-use QR codes, skip exclusive single-owner binding so all N people can save it
+  if ((params.maxUses ?? 1) > 1) {
+    return { ok: true, migrated: true };
+  }
   const admin = createSupabaseAdminClient();
   const { data: existing, error: readErr } = await admin
     .from("coupons")
@@ -156,10 +195,15 @@ export async function loadSavedCouponsForCustomer(customerId: string | null): Pr
     const hashes = missingTokens.map((t) => hashOpaqueToken(t));
     const { data } = await admin
       .from("coupons")
-      .select("id, token, label, discount_type, discount_value, min_bill_paise, max_discount_paise, status, expires_at, used_at")
+      .select("id, batch_id, token, label, discount_type, discount_value, min_bill_paise, max_discount_paise, status, expires_at, used_at")
       .in("token_hash", hashes);
 
+    const usageMap = await enrichCouponsUsage(data ?? []);
     for (const c of data ?? []) {
+      const usage = usageMap.get(c.id) ?? { max_uses: 1, used_count: c.status === "used" ? 1 : 0 };
+      const baseStatus = normalizeCouponStatus(c.status, c.expires_at, nowMs);
+      const effectiveStatus =
+        baseStatus === "unused" && usage.used_count >= usage.max_uses ? "used" : baseStatus;
       byToken.set(c.token, {
         id: c.id,
         token: c.token,
@@ -168,9 +212,11 @@ export async function loadSavedCouponsForCustomer(customerId: string | null): Pr
         discount_value: Number(c.discount_value),
         min_bill_paise: Number(c.min_bill_paise),
         max_discount_paise: c.max_discount_paise != null ? Number(c.max_discount_paise) : null,
-        status: normalizeCouponStatus(c.status, c.expires_at, nowMs),
+        status: effectiveStatus,
         expires_at: c.expires_at,
         used_at: c.used_at,
+        max_uses: usage.max_uses,
+        used_count: usage.used_count,
       });
     }
   }

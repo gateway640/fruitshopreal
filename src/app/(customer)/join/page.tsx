@@ -159,9 +159,9 @@ function JoinFormInner() {
 
       <section className="customer-card p-5">
         <div className="mb-3 flex items-center justify-center gap-2">
-          <BrandLogo alt="Fresh Juice Point" size={40} priority />
+          <BrandLogo alt="Sip n Smile" size={40} priority />
           <span className="font-display text-lg font-extrabold text-berry-ink">
-            Fresh Juice Point
+            Sip n Smile
           </span>
         </div>
         <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-2xl bg-cream p-1">

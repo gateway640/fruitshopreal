@@ -55,6 +55,8 @@ export default function CouponViewPage() {
         status: json.status,
         expires_at: json.expires_at,
         used_at: json.used_at ?? null,
+        max_uses: json.max_uses != null ? Number(json.max_uses) : 1,
+        used_count: json.used_count != null ? Number(json.used_count) : 0,
       };
       setCoupon(loaded);
 
@@ -161,7 +163,9 @@ export default function CouponViewPage() {
           <p className="mt-1 text-xs font-bold text-grape">
             {coupon.min_bill_paise > 0 ? `Min bill ${formatInr(coupon.min_bill_paise)} · ` : ""}
             {coupon.max_discount_paise ? `Max discount ${formatInr(coupon.max_discount_paise)} · ` : ""}
-            One-time offer
+            {(coupon.max_uses ?? 1) > 1
+              ? `${Math.max(0, (coupon.max_uses ?? 1) - (coupon.used_count ?? 0))} of ${coupon.max_uses} uses left`
+              : "One-time offer"}
           </p>
 
           {coupon.status === "unused" && (
@@ -184,11 +188,14 @@ export default function CouponViewPage() {
                       svgId: "claimed-coupon-qr",
                       filename: `gift-${coupon.label}-${coupon.token.slice(0, 8)}.png`,
                       theme: "gift",
-                      shopName: "Fresh Juice Point",
+                      shopName: "Sip n Smile",
                       tagline: "Pressed fresh every glass",
                       badgeText: offerBadge,
                       subtitle: coupon.label,
-                      footerTitle: "ONE-TIME GIFT QR · SHOW AT COUNTER",
+                      footerTitle:
+                        (coupon.max_uses ?? 1) > 1
+                          ? `${Math.max(0, (coupon.max_uses ?? 1) - (coupon.used_count ?? 0))} OF ${coupon.max_uses} LEFT · SHOW AT COUNTER`
+                          : "ONE-TIME GIFT QR · SHOW AT COUNTER",
                       footerSubtitle: `Valid till ${new Date(coupon.expires_at).toLocaleDateString("en-IN")}`,
                       codeText: coupon.token,
                     })

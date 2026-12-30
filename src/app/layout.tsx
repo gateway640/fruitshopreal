@@ -24,8 +24,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Fresh Juice Point — Rewards & POS",
-  description: "Fresh Juice Point customer loyalty page and offline-ready tablet POS.",
+  title: "Sip n Smile — Rewards & POS",
+  description: "Sip n Smile fruit juice shop customer loyalty page and offline-ready tablet POS.",
 };
 
 export const viewport: Viewport = {

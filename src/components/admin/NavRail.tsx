@@ -45,10 +45,10 @@ export function NavRail() {
       <div className="flex w-full flex-col items-center gap-1 px-1.5">
         <Link
           href="/"
-          title="Fresh Juice Point — Customer View"
+          title="Sip n Smile — Customer View"
           className="mb-1 flex flex-col items-center gap-0.5 rounded-[12px] p-0.5 transition hover:scale-[1.03]"
         >
-          <BrandLogo alt="Fresh Juice Point" size={46} priority className="drop-shadow-sm" />
+          <BrandLogo alt="Sip n Smile" size={46} priority className="drop-shadow-sm" />
         </Link>
 
         <button

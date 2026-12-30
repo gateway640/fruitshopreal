@@ -57,7 +57,7 @@ export default function CustomerHomePage() {
     }
   }
 
-  const shopName = data?.shop.shop_name ?? "Fresh Juice Point";
+  const shopName = data?.shop.shop_name ?? "Sip n Smile";
   const tagline = data?.shop.tagline ?? "Pressed fresh every glass";
   const boardSize = data?.shop.sticker_board_size ?? 10;
   const nowMs = loadedAtMs || 0;

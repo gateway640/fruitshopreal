@@ -10,14 +10,14 @@ export async function ensureLocalSeedData(db: JuicePosLocalDb): Promise<void> {
   const existingSettings = await db.shop_settings.get(1);
   if (existingSettings) {
     // Gently upgrade legacy default branding without overwriting custom user names/logos
-    const needsNameUpgrade = existingSettings.shop_name === "FreshSip Juice Bar";
+    const legacyNames = new Set(["FreshSip Juice Bar", "Fresh Juice Point"]);
+    const needsNameUpgrade = legacyNames.has(existingSettings.shop_name);
+    const needsUpiUpgrade = existingSettings.upi_payee_name ? legacyNames.has(existingSettings.upi_payee_name) : false;
     const needsLogoUpgrade = !existingSettings.logo_url;
-    if (needsNameUpgrade || needsLogoUpgrade) {
+    if (needsNameUpgrade || needsUpiUpgrade || needsLogoUpgrade) {
       await db.shop_settings.update(1, {
-        ...(needsNameUpgrade ? { shop_name: "Fresh Juice Point" } : {}),
-        ...(existingSettings.upi_payee_name === "FreshSip Juice Bar"
-          ? { upi_payee_name: "Fresh Juice Point" }
-          : {}),
+        ...(needsNameUpgrade ? { shop_name: "Sip n Smile" } : {}),
+        ...(needsUpiUpgrade ? { upi_payee_name: "Sip n Smile" } : {}),
         ...(needsLogoUpgrade ? { logo_url: "/logo.png" } : {}),
       });
     }
@@ -47,7 +47,7 @@ export async function ensureLocalSeedData(db: JuicePosLocalDb): Promise<void> {
 
       await db.shop_settings.put({
         id: 1,
-        shop_name: "Fresh Juice Point",
+        shop_name: "Sip n Smile",
         tagline: "Pressed fresh every glass",
         logo_url: "/logo.png",
         address_line: null,
@@ -62,7 +62,7 @@ export async function ensureLocalSeedData(db: JuicePosLocalDb): Promise<void> {
         price_tax_mode: "inclusive",
         invoice_prefix: "FJ",
         upi_id: null,
-        upi_payee_name: "Fresh Juice Point",
+        upi_payee_name: "Sip n Smile",
         google_review_url: null,
         instagram_url: null,
         shop_qr_token: `shop_${randomTokenHex(16)}`,

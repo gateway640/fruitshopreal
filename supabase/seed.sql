@@ -8,7 +8,7 @@ insert into public.shop_settings (
   opening_cash_default_paise, privacy_notice_md
 ) values (
   1,
-  'Fresh Juice Point',
+  'Sip n Smile',
   'Pressed fresh every glass',
   '/logo.png',
   'composition',

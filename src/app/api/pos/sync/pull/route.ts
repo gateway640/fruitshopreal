@@ -159,13 +159,46 @@ export async function GET(req: Request) {
     }
   }
 
+  const couponList = (couponsRes.data ?? []) as Array<Record<string, unknown>>;
+  if (couponList.length > 0) {
+    const batchIds = [
+      ...new Set(couponList.map((c) => c.batch_id).filter((id): id is string => typeof id === "string")),
+    ];
+    const cpnIds = couponList.map((c) => String(c.id));
+    const [{ data: batches }, { data: cpnBills }] = await Promise.all([
+      batchIds.length
+        ? admin.from("coupon_batches").select("id, quantity").in("id", batchIds)
+        : Promise.resolve({ data: [] as Array<{ id: string; quantity: number }> }),
+      admin
+        .from("bills")
+        .select("applied_coupon_id")
+        .in("applied_coupon_id", cpnIds)
+        .eq("status", "paid"),
+    ]);
+    const qtyByBatch = new Map((batches ?? []).map((b) => [b.id, Math.max(1, Number(b.quantity || 1))]));
+    const countByCoupon = new Map<string, number>();
+    for (const b of cpnBills ?? []) {
+      if (!b.applied_coupon_id) continue;
+      countByCoupon.set(b.applied_coupon_id, (countByCoupon.get(b.applied_coupon_id) ?? 0) + 1);
+    }
+    for (const c of couponList) {
+      const id = String(c.id);
+      const batchQty = typeof c.batch_id === "string" ? qtyByBatch.get(c.batch_id) ?? 1 : 1;
+      const maxUses = Math.max(1, Number(c.max_uses ?? batchQty ?? 1));
+      const paidUses = countByCoupon.get(id) ?? 0;
+      const usedCount = Math.max(paidUses, Number(c.used_count ?? (c.status === "used" ? 1 : 0)));
+      c.max_uses = maxUses;
+      c.used_count = usedCount;
+    }
+  }
+
   return NextResponse.json({
     serverTime,
     customers: customerList,
     check_ins: [...activeWaiting, ...resolvedChecks],
     referrals: referralsRes.data ?? [],
     rewards: rewardsRes.data ?? [],
-    coupons: couponsRes.data ?? [],
+    coupons: couponList,
     categories: categoriesRes.data ?? [],
     menu_items: menuRes.data ?? [],
     item_sizes: sizesRes.data ?? [],

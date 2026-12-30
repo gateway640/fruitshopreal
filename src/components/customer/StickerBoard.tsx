@@ -52,7 +52,7 @@ export function StickerBoard({
   } else {
     const fallbackSlots = milestoneSlots ?? [Math.min(5, safeTotal), safeTotal];
     for (const s of fallbackSlots) {
-      if (s <= safeTotal) milestoneMap.set(s, s === safeTotal ? "FREE" : "REWARD");
+      if (s <= safeTotal) milestoneMap.set(s, s === safeTotal ? "FREE JUICE" : "REWARD");
     }
   }
 
@@ -140,7 +140,7 @@ export function StickerBoard({
               {isMilestone && (
                 <span
                   className={[
-                    "mt-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none text-white",
+                    "mt-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-extrabold leading-none text-white sm:text-[10px]",
                     filled ? "bg-lime-dark" : "bg-grape",
                   ].join(" ")}
                 >
