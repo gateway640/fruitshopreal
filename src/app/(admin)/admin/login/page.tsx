@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
-import { BrandLogo } from "@/components/shared/BrandLogo";
+import { BrandBanner } from "@/components/shared/BrandLogo";
 import { getPosLocalDb } from "@/lib/offline/db";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -166,7 +166,9 @@ export default function AdminLoginPage() {
       {nonAdminEmail ? (
         <section className="w-full max-w-md rounded-[14px] border border-pos-warning/50 bg-pos-surface p-6 shadow-sm">
           <div className="mb-3 flex flex-col items-center text-center">
-            <BrandLogo alt="Sip n Smile" size={58} priority className="mb-2 drop-shadow-sm" />
+            <div className="mb-2 w-full max-w-[260px] overflow-hidden rounded-[12px] bg-[#FBD834] p-2 shadow-sm">
+              <BrandBanner alt="Sip n' Smile" priority />
+            </div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-pos-warning-bg px-3 py-1 text-xs font-bold text-pos-warning">
               <ShieldAlert className="h-3.5 w-3.5" />
               Admin role needed
@@ -235,8 +237,9 @@ export default function AdminLoginPage() {
           className="w-full max-w-sm rounded-[14px] border border-pos-border bg-pos-surface p-6 shadow-sm"
         >
           <div className="mb-4 flex flex-col items-center text-center">
-            <BrandLogo alt="Sip n Smile" size={64} priority className="mb-2 drop-shadow-sm" />
-            <p className="text-sm font-extrabold tracking-tight text-pos-primary">Sip n Smile</p>
+            <div className="w-full overflow-hidden rounded-[12px] bg-[#FBD834] p-2.5 shadow-sm">
+              <BrandBanner alt="Sip n' Smile" priority />
+            </div>
           </div>
           <h1 className="text-center text-xl font-bold text-pos-ink">
             {mode === "setup" ? "Create Shop Owner Login" : "Shop Owner Sign In"}

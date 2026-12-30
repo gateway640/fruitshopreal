@@ -1,10 +1,11 @@
-// Sip n Smile Offline Shell Service Worker (v5)
+// Sip n Smile Offline Shell Service Worker (v6)
 // Never caches /api/* responses or localhost dev assets.
-const CACHE_NAME = "freshsip-shell-v5";
+const CACHE_NAME = "freshsip-shell-v6";
 const PRECACHE_URLS = [
   "/manifest-admin.webmanifest",
   "/manifest-customer.webmanifest",
   "/logo.png",
+  "/logo-banner.png",
   "/icons/icon-192.png",
 ];
 
@@ -50,7 +51,8 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
-    url.pathname === "/logo.png"
+    url.pathname === "/logo.png" ||
+    url.pathname === "/logo-banner.png"
   ) {
     event.respondWith(
       caches.match(request).then((cached) => {

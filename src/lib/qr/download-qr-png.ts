@@ -107,7 +107,10 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
   if (!qrImg) return null;
 
   const logoSrc = opts.logoUrl && opts.logoUrl.startsWith("/") ? opts.logoUrl : "/logo.png";
-  const logoImg = (await loadImageSafe(logoSrc)) ?? (await loadImageSafe("/logo.png"));
+  const [logoImg, bannerImg] = await Promise.all([
+    loadImageSafe(logoSrc).then((im) => im ?? loadImageSafe("/logo.png")),
+    loadImageSafe("/logo-banner.png"),
+  ]);
 
   const palette = QR_THEME_COLORS[opts.theme];
   // Exact A4 portrait aspect ratio (210 : 297)
@@ -135,46 +138,34 @@ async function renderQrCardCanvas(opts: QrStickerDownloadOptions): Promise<HTMLC
   ctx.fill();
   ctx.clip();
 
-  // Colorful gradient header
-  const headerH = 250;
-  const grad = ctx.createLinearGradient(cx, cy, cx + cw, cy + headerH);
-  grad.addColorStop(0, palette.frameGradientFrom);
-  grad.addColorStop(0.55, palette.frameGradientMid);
-  grad.addColorStop(1, palette.frameGradientTo);
-  ctx.fillStyle = grad;
+  // Authentic Sip n' Smile yellow banner header + vibrant theme accent bar
+  const headerH = 196;
+  ctx.fillStyle = "#FBD834";
   ctx.fillRect(cx, cy, cw, headerH);
 
-  // Subtle decorative bubbles in header
-  ctx.fillStyle = "rgba(255,255,255,0.14)";
-  ctx.beginPath();
-  ctx.arc(cx + 76, cy + 64, 62, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(cx + cw - 62, cy + 196, 82, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Logo inside crisp cream tile
-  const logoBox = 98;
-  const lx = (W - logoBox) / 2;
-  const ly = cy + 32;
-  drawRoundRect(ctx, lx, ly, logoBox, logoBox, 24);
-  ctx.fillStyle = "#FFF8EC";
-  ctx.fill();
-  if (logoImg) {
-    ctx.drawImage(logoImg, lx + 8, ly + 8, logoBox - 16, logoBox - 16);
+  if (bannerImg) {
+    const padX = 24;
+    const maxW = cw - padX * 2;
+    const maxH = headerH - 28;
+    const scale = Math.min(maxW / bannerImg.width, maxH / bannerImg.height);
+    const dw = bannerImg.width * scale;
+    const dh = bannerImg.height * scale;
+    ctx.drawImage(bannerImg, (W - dw) / 2, cy + (headerH - 10 - dh) / 2, dw, dh);
+  } else {
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#0E7A3B";
+    ctx.font = "900 40px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillText(fitText(ctx, opts.shopName.toUpperCase(), cw - 60, 40, 900), W / 2, cy + 108);
   }
-
-  // Shop name & tagline
   ctx.textAlign = "center";
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = "900 40px Inter, system-ui, -apple-system, sans-serif";
-  ctx.fillText(fitText(ctx, opts.shopName.toUpperCase(), cw - 60, 40, 900), W / 2, ly + logoBox + 52);
 
-  if (opts.tagline) {
-    ctx.fillStyle = "rgba(255,255,255,0.95)";
-    ctx.font = "600 22px Inter, system-ui, -apple-system, sans-serif";
-    ctx.fillText(fitText(ctx, opts.tagline, cw - 72, 22, 600), W / 2, ly + logoBox + 86);
-  }
+  // Vibrant theme accent bar under banner
+  const barGrad = ctx.createLinearGradient(cx, cy + headerH - 10, cx + cw, cy + headerH - 10);
+  barGrad.addColorStop(0, palette.frameGradientFrom);
+  barGrad.addColorStop(0.55, palette.frameGradientMid);
+  barGrad.addColorStop(1, palette.frameGradientTo);
+  ctx.fillStyle = barGrad;
+  ctx.fillRect(cx, cy + headerH - 10, cw, 10);
 
   // Reward pill badge
   let cursorY = cy + headerH + 34;
@@ -423,7 +414,10 @@ export async function downloadLoyaltyCardPng(opts: {
   const qrImg = await svgElementToImage(svgEl);
   if (!qrImg) return false;
   const logoSrc = opts.logoUrl && opts.logoUrl.startsWith("/") ? opts.logoUrl : "/logo.png";
-  const logoImg = (await loadImageSafe(logoSrc)) ?? (await loadImageSafe("/logo.png"));
+  const [logoImg, bannerImg] = await Promise.all([
+    loadImageSafe(logoSrc).then((im) => im ?? loadImageSafe("/logo.png")),
+    loadImageSafe("/logo-banner.png"),
+  ]);
 
   const W = 680;
   const H = 390;

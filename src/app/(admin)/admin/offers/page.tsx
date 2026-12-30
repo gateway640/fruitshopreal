@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { usePos } from "@/components/admin/PosProvider";
-import { BrandLogo } from "@/components/shared/BrandLogo";
+import { BrandBanner } from "@/components/shared/BrandLogo";
 import { ColorfulQr } from "@/components/shared/ColorfulQr";
 import { formatInr, rupeesToPaise } from "@/lib/domain/money";
 import { generateUuidV7 } from "@/lib/offline/crypto-local";
@@ -72,32 +72,23 @@ function UniqueStickerCard({
       ].join(" ")}
     >
       <div
-        className={[
-          "w-full text-center text-white",
-          isOneTime
-            ? "bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500"
-            : "bg-gradient-to-r from-emerald-600 via-teal-500 to-lime-500",
-          compact ? "-mx-3 -mt-3 px-3 py-2.5" : "px-5 py-4",
-        ].join(" ")}
+        className="w-full overflow-hidden text-center"
+        style={{ backgroundColor: "#FBD834" }}
       >
-        <div className="mb-1.5 flex items-center justify-center">
-          <BrandLogo
-            src={logoUrl}
-            alt={shopName}
-            size={compact ? 36 : 52}
-            className="rounded-xl bg-cream p-0.5 shadow-md"
+        <div className={compact ? "px-2 py-2" : "px-3 pt-4 pb-3"}>
+          <BrandBanner
+            alt={`${shopName} — Pure Goodness In Every Sip`}
+            className="mx-auto"
           />
         </div>
-        <h3
-          className={
-            compact
-              ? "text-xs font-black uppercase tracking-wide"
-              : "text-lg font-black uppercase tracking-wide"
-          }
-        >
-          {shopName}
-        </h3>
-        {!compact && tagline && <p className="text-[11px] font-semibold opacity-95">{tagline}</p>}
+        <div
+          className={[
+            "h-2 w-full",
+            isOneTime
+              ? "bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500"
+              : "bg-gradient-to-r from-emerald-600 via-teal-500 to-lime-500",
+          ].join(" ")}
+        />
       </div>
 
       <div className={compact ? "w-full px-1 pt-1" : "w-full px-4 pt-2"}>
@@ -606,16 +597,14 @@ export default function AdminOffersPage() {
                       key={cpn.id}
                       className="break-inside-avoid flex flex-col items-center justify-between overflow-hidden rounded-[18px] border-2 border-rose-300 bg-white pb-3 text-center shadow-sm"
                     >
-                      <div className="flex w-full items-center justify-center gap-1.5 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-2.5 py-2.5 text-white">
-                        <BrandLogo
-                          src={settings?.logo_url}
-                          alt={shopName}
-                          size={24}
-                          className="rounded-md bg-cream p-0.5"
-                        />
-                        <span className="truncate text-[11px] font-black uppercase tracking-wide">
-                          {shopName}
-                        </span>
+                      <div
+                        className="w-full overflow-hidden"
+                        style={{ backgroundColor: "#FBD834" }}
+                      >
+                        <div className="px-2 py-2">
+                          <BrandBanner alt={shopName} className="mx-auto" />
+                        </div>
+                        <div className="h-1.5 w-full bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500" />
                       </div>
                       <span className="mt-2.5 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-black text-amber-900">
                         {rewardText}
